@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>วิธีลงบัญชี Shopee จากไฟล์ Excel / CSV ไม่ให้โดนภาษีย้อนหลัง | EcomTax Local</title>
+  <meta name="description" content="คู่มือและโปรแกรมฟรีสำหรับผู้ขาย Shopee แยกยอดขายเต็ม (Gross Sales) ค่าคอมมิชชัน ค่าธรรมเนียมธุรกรรม และหัก ณ ที่จ่าย 3% จากไฟล์ Excel/CSV รันในเบราว์เซอร์ 100%" />
+  <link rel="canonical" href="https://thai-ecom-reconciler.pages.dev/shopee-excel-accounting/" />
+  <link rel="stylesheet" href="../styles.css" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "EcomTax Local — Shopee Excel & CSV Reconciler",
+    "operatingSystem": "Web Browser",
+    "applicationCategory": "BusinessApplication",
+    "url": "https://thai-ecom-reconciler.pages.dev/shopee-excel-accounting/",
+    "offers": { "@type": "Offer", "price": "490", "priceCurrency": "THB" }
+  }
+  </script>
+</head>
+<body>
+  <div class="privacy-banner">🔒 ประมวลผลในเบราว์เซอร์ 100% — ข้อมูลยอดขายร้าน Shopee ไม่ถูกอัปโหลดขึ้นเซิร์ฟเวอร์</div>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand" href="/" style="text-decoration:none;color:inherit;">
+        <div class="brand-logo">ET</div>
+        <div>
+          <div class="brand-title">EcomTax Local</div>
+          <div class="brand-sub">Shopee + Lazada + TikTok Shop Reconciler</div>
+        </div>
+      </a>
+      <a class="btn btn-primary btn-sm" href="/">⚡ เปิดโปรแกรมรวมยอด (ฟรี 50 ออเดอร์)</a>
+    </div>
+  </header>
+
+  <main class="container">
+    <article class="seo-article">
+      <div class="badge-row">
+        <span class="badge badge-teal">Shopee Seller Centre</span>
+        <span class="badge badge-orange">แยกยอดขายเต็ม + WHT 3%</span>
+      </div>
+      <h1>วิธีลงบัญชี Shopee จากไฟล์ Excel / CSV ไม่ให้โดนประเมินภาษีย้อนหลัง</h1>
+      <p>ร้านค้า Shopee จำนวนมากเผลอบันทึกรายได้จาก <strong>"ยอดเงินโอนเข้าบัญชีธนาคาร (Net Payout)"</strong> ซึ่งเป็นความเข้าใจผิดที่เสี่ยงโดนสรรพากรประเมินภาษีย้อนหลังและเบี้ยปรับ เพราะฐานรายได้ที่แท้จริงคือ <strong>ยอดขายเต็ม (Gross Sales)</strong> หักส่วนลดร้านค้า ส่วนค่าคอมมิชชัน ค่าธุรกรรม และค่าส่งต้องแยกเป็นค่าใช้จ่าย</p>
+
+      <h2>3 ขั้นตอนกระทบยอด Shopee ใน 10 วินาที (ไม่ต้องนั่งผูกสูตร Excel)</h2>
+      <ol>
+        <li>เข้า <strong>Shopee Seller Centre → การเงิน → รายรับของฉัน (My Income)</strong> แล้วกด Export ไฟล์ <code>.xlsx</code> หรือ <code>.csv</code></li>
+        <li>เปิดหน้าแรกของ <a href="/"><strong>EcomTax Local</strong></a> แล้วลากวางไฟล์ลงในเบราว์เซอร์ (รองรับไฟล์ที่มีแถวหัวกระดาษด้านบนและภาษาไทยไม่เพี้ยน)</li>
+        <li>ระบบแยกให้อัตโนมัติทั้ง <strong>ยอดขายเต็ม</strong>, <strong>โค้ดส่วนลดร้านค้า</strong>, <strong>ค่าคอมมิชชัน</strong>, <strong>ค่าธรรมเนียมธุรกรรม</strong>, <strong>ค่าบริการโปรแกรมส่งฟรี</strong>, <strong>ภาษีหัก ณ ที่จ่าย 3% (WHT)</strong> และ <strong>ยอดโอนสุทธิ</strong> พร้อม Export เป็น UTF-8 BOM CSV หรือ Multi-Sheet Excel</li>
+      </ol>
+
+      <h2>ทำไมต้องใช้เครื่องมือแบบ Offline / Browser 100%?</h2>
+      <p>ไฟล์รายรับ Shopee มีทั้งข้อมูลออเดอร์ ราคาขาย และกำไรต่อ SKU ของร้าน การประมวลผลในเบราว์เซอร์โดยตรงทำให้ข้อมูลร้านไม่หลุดขึ้นเซิร์ฟเวอร์ภายนอก และช่วยประหยัดค่าโปรแกรมบัญชีรายเดือน (FlowAccount / PEAK / ZORT) ได้หลายพันบาทต่อปี</p>
+
+      <div class="cta-row" style="margin-top:20px;">
+        <a class="btn btn-primary" href="/">⚡ ทดลองรวมไฟล์ Shopee ฟรีทันที</a>
+        <a class="btn btn-outline" href="/flowaccount-peak-import/">ดูวิธีส่งเข้า FlowAccount / PEAK</a>
+      </div>
+    </article>
+  </main>
+
+  <footer class="footer container">
+    <div class="seo-footer-links">
+      <a href="/">หน้าหลักโปรแกรม</a>
+      <a href="/shopee-excel-accounting/">คู่มือลงบัญชี Shopee</a>
+      <a href="/tiktok-shop-fee-reconciler/">เช็กค่าธรรมเนียม TikTok Shop</a>
+      <a href="/lazada-vat-1-8m-checklist/">เช็กลิสต์ VAT 1.8 ล้าน Lazada</a>
+      <a href="/flowaccount-peak-import/">นำเข้า FlowAccount / PEAK</a>
+    </div>
+  </footer>
+</body>
+</html>

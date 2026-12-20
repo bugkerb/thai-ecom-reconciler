@@ -24,7 +24,7 @@
 
       <div class="topbar-actions">
         <button id="langToggle" class="btn btn-outline btn-sm" type="button">🌐 EN / ไทย</button>
-        <button id="openProModalBtn" class="btn btn-accent btn-sm" type="button" data-i18n="unlockBtn">🔑 ปลดล็อก Pro ($15)</button>
+        <button id="openProModalBtn" class="btn btn-accent btn-sm" type="button" data-i18n="unlockBtn">🔑 ปลดล็อก Pro (฿490 / $15)</button>
       </div>
     </div>
   </header>
@@ -135,17 +135,49 @@
     </section>
 
     <section class="license-box" id="licenseSection">
-      <div>
-        <div class="badge badge-pro" style="margin-bottom:6px;">EcomTax Local Pro — $15 (~฿490) Lifetime</div>
+      <div style="width:100%;">
+        <div class="badge badge-pro" style="margin-bottom:6px;">EcomTax Local Pro — ฿490 / $15 Lifetime</div>
         <strong style="display:block;font-size:16px;" data-i18n="proTitle">ปลดล็อกไม่จำกัดออเดอร์ + รวมหลายเดือน + Export Multi-Sheet Excel เต็มรูปแบบ</strong>
         <span style="font-size:13px;color:var(--muted);" data-i18n="proDesc">
           ฟรีใช้ได้ 50 ออเดอร์แรก + CSV ภาษาไทย • เวอร์ชัน Pro จ่ายครั้งเดียวจบ ไม่มีรายเดือน พร้อมไฟล์ Offline ใช้งานบนเครื่องตลอดชีพ
         </span>
       </div>
-      <div class="license-form">
-        <a id="buyProLink" class="btn btn-accent" href="https://gumroad.com/checkout?product=kgnwnn&amp;quantity=1" target="_blank" rel="noopener" data-i18n="buyBtn">ซื้อ Pro $15 (Gumroad)</a>
-        <a class="btn btn-outline" href="https://bugkerb.gumroad.com/l/thai-ecom-reconciler-pro" target="_blank" rel="noopener">รายละเอียด Pro</a>
-        <input id="licenseKeyInput" type="text" placeholder="กรอก License Key (เช่น XXXX-XXXX-...)" style="min-width:230px;" />
+
+      <div class="pay-tabs">
+        <button id="payTabPromptpay" class="pay-tab-btn active" type="button">🇹🇭 โอน PromptPay / ธนาคารไทย (฿490 จ่ายครั้งเดียว)</button>
+        <button id="payTabGumroad" class="pay-tab-btn" type="button">💳 บัตรเครดิต / PayPal ($15 — รับ Key อัตโนมัติทันที)</button>
+      </div>
+
+      <div id="payPanelPromptpay" class="pay-panel">
+        <div class="promptpay-qr-wrap">
+          <img id="promptpayQrImg" class="promptpay-qr-img" src="/promptpay-qr.png" alt="PromptPay QR ฿490" />
+          <div>
+            <strong id="promptpayTitle" style="display:block;font-size:14.5px;color:var(--primary-dark);">โอน PromptPay / ธนาคารไทย — ฿490 (จ่ายครั้งเดียวตลอดชีพ)</strong>
+            <div id="promptpayInstructions" style="font-size:13px;color:var(--muted);margin:4px 0 8px;"></div>
+            <div id="promptpayQrFallback" class="promptpay-fallback hidden">
+              💡 แนบสลิปหรือขอ QR พร้อมเพย์ได้ที่ปุ่มติดต่อด้านข้าง — หรือหากต้องการรับ Key อัตโนมัติทันที สามารถกดแท็บ <strong>บัตรเครดิต / PayPal ($15)</strong> ด้านบนได้เลย
+            </div>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <a id="promptpayContactBtn" class="btn btn-primary" href="https://github.com/bugkerb/thai-ecom-reconciler/issues/new" target="_blank" rel="noopener">แจ้งสลิป / ขอรับ License Key</a>
+          <a class="btn btn-outline" href="https://gumroad.com/checkout?product=kgnwnn&amp;quantity=1" target="_blank" rel="noopener">หรือจ่ายบัตร $15 (รับ Key ทันที)</a>
+        </div>
+      </div>
+
+      <div id="payPanelGumroad" class="pay-panel hidden">
+        <div style="font-size:13.5px;">
+          <strong style="display:block;color:var(--text);">ชำระผ่าน Gumroad ($15 / ~฿490–฿520) — ส่ง License Key เข้าอีเมลอัตโนมัติทันที</strong>
+          <span style="color:var(--muted);font-size:12.5px;">รองรับ Visa / Mastercard / PayPal / Apple Pay พร้อมดาวน์โหลดชุด Offline ZIP ทันที</span>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <a id="buyProLink" class="btn btn-accent" href="https://gumroad.com/checkout?product=kgnwnn&amp;quantity=1" target="_blank" rel="noopener" data-i18n="buyBtn">ซื้อ Pro $15 (Gumroad)</a>
+          <a class="btn btn-outline" href="https://bugkerb.gumroad.com/l/thai-ecom-reconciler-pro" target="_blank" rel="noopener">รายละเอียด Pro</a>
+        </div>
+      </div>
+
+      <div class="license-form" style="width:100%;">
+        <input id="licenseKeyInput" type="text" placeholder="กรอก License Key ที่ได้รับ (เช่น XXXX-XXXX-...)" style="min-width:260px;flex:1;max-width:420px;" />
         <button id="verifyKeyBtn" class="btn btn-primary" type="button" data-i18n="verifyBtn">ยืนยัน License Key</button>
       </div>
       <div id="licenseMessage" style="width:100%;font-size:13px;"></div>
@@ -172,10 +204,19 @@
   </div>
 
   <footer class="footer container">
-    EcomTax Local (MIT Lite Core + Pro Offline Bundle) • 100% Client-Side Privacy •
-    <a href="https://github.com/bugkerb/thai-ecom-reconciler" target="_blank" rel="noopener">bugkerb/thai-ecom-reconciler</a>
+    <div>
+      EcomTax Local (MIT Lite Core + Pro Offline Bundle) • 100% Client-Side Privacy •
+      <a href="https://github.com/bugkerb/thai-ecom-reconciler" target="_blank" rel="noopener">bugkerb/thai-ecom-reconciler</a>
+    </div>
+    <div class="seo-footer-links">
+      <a href="/shopee-excel-accounting/">คู่มือลงบัญชี Shopee</a>
+      <a href="/tiktok-shop-fee-reconciler/">เช็กค่าธรรมเนียม TikTok Shop</a>
+      <a href="/lazada-vat-1-8m-checklist/">เช็กลิสต์ VAT 1.8 ล้าน Lazada</a>
+      <a href="/flowaccount-peak-import/">นำเข้า FlowAccount / PEAK</a>
+    </div>
   </footer>
 
+  <script src="./promptpay-config.js"></script>
   <script type="module" src="./app.js"></script>
 </body>
 </html>

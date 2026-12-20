@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://thai-ecom-reconciler.pages.dev/sitemap.xml

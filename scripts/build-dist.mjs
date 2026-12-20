@@ -10,6 +10,7 @@ const root = path.resolve(__dirname, '..');
 const xlsxSrc = fs.readFileSync(path.join(root, 'src/xlsx-codec.js'), 'utf8');
 const engineSrc = fs.readFileSync(path.join(root, 'src/engine.js'), 'utf8');
 const appSrc = fs.readFileSync(path.join(root, 'public/app.js'), 'utf8');
+const promptpaySrc = fs.readFileSync(path.join(root, 'public/promptpay-config.js'), 'utf8');
 const cssSrc = fs.readFileSync(path.join(root, 'public/styles.css'), 'utf8');
 const htmlSrc = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
 
@@ -37,6 +38,7 @@ ${stripModuleSyntax(appSrc)}
 
 let offlineHtml = htmlSrc
   .replace('<link rel="stylesheet" href="./styles.css" />', `<style>\n${cssSrc}\n</style>`)
+  .replace('<script src="./promptpay-config.js"></script>', `<script>\n${promptpaySrc}\n</script>`)
   .replace('<script type="module" src="./app.js"></script>', `<script>\n${combinedJs}\n</script>`);
 
 const stageDir = path.join(root, '.dist-stage');

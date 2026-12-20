@@ -669,5 +669,63 @@ $('closeMapperBtn').addEventListener('click', () => $('mapperModal').classList.r
 $('saveMapperBtn').addEventListener('click', saveMapperModal);
 $('verifyKeyBtn').addEventListener('click', verifyLicenseKey);
 
+function initPaymentOptions() {
+  const cfg = window.PROMPTPAY_CONFIG || {
+    priceThb: 490,
+    qrImageUrl: '/promptpay-qr.png',
+    bankAccountText: 'โอน PromptPay / ธนาคารไทย (฿490 จ่ายครั้งเดียวตลอดชีพ)',
+    contactLabel: 'แจ้งสลิป / ขอรับ License Key',
+    contactUrl: 'https://github.com/bugkerb/thai-ecom-reconciler/issues/new',
+    instructions: 'โอนยอด ฿490 แล้วส่งสลิปเพื่อรับ License Key ปลดล็อกตลอดชีพ'
+  };
+
+  const tabPromptpay = $('payTabPromptpay');
+  const tabGumroad = $('payTabGumroad');
+  const panelPromptpay = $('payPanelPromptpay');
+  const panelGumroad = $('payPanelGumroad');
+
+  if (tabPromptpay && tabGumroad && panelPromptpay && panelGumroad) {
+    tabPromptpay.textContent = `🇹🇭 โอน PromptPay / ธนาคารไทย (฿${cfg.priceThb} จ่ายครั้งเดียว)`;
+    tabPromptpay.addEventListener('click', () => {
+      tabPromptpay.classList.add('active');
+      tabGumroad.classList.remove('active');
+      panelPromptpay.classList.remove('hidden');
+      panelGumroad.classList.add('hidden');
+    });
+    tabGumroad.addEventListener('click', () => {
+      tabGumroad.classList.add('active');
+      tabPromptpay.classList.remove('active');
+      panelGumroad.classList.remove('hidden');
+      panelPromptpay.classList.add('hidden');
+    });
+  }
+
+  const titleEl = $('promptpayTitle');
+  const instEl = $('promptpayInstructions');
+  const contactEl = $('promptpayContactBtn');
+  const qrImg = $('promptpayQrImg');
+  const qrFallback = $('promptpayQrFallback');
+
+  if (titleEl) titleEl.textContent = cfg.bankAccountText || `โอน PromptPay / ธนาคารไทย — ฿${cfg.priceThb}`;
+  if (instEl) instEl.textContent = cfg.instructions || '';
+  if (contactEl) {
+    contactEl.textContent = cfg.contactLabel || 'แจ้งสลิป / ขอรับ License Key';
+    contactEl.href = cfg.contactUrl || 'https://bugkerb.gumroad.com/l/thai-ecom-reconciler-pro';
+  }
+  if (qrImg) {
+    qrImg.addEventListener('error', () => {
+      qrImg.style.display = 'none';
+      if (qrFallback) qrFallback.classList.remove('hidden');
+    });
+    if (IS_STANDALONE_PRO) {
+      qrImg.style.display = 'none';
+      if (qrFallback) qrFallback.classList.remove('hidden');
+    } else {
+      qrImg.src = cfg.qrImageUrl || '/promptpay-qr.png';
+    }
+  }
+}
+
+initPaymentOptions();
 if (state.licenseKey) $('licenseKeyInput').value = state.licenseKey;
 applyLanguage();
