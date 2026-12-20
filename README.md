@@ -6,7 +6,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-teal.svg)](./LICENSE)
 
 - **Live Web App:** `https://thai-ecom-reconciler.pages.dev`
-- **Pro Offline Bundle ($15 One-Time / Lifetime):** `https://bugkerb.gumroad.com/`
+- **Pro Offline Bundle ($15 One-Time / Lifetime):** https://bugkerb.gumroad.com/l/thai-ecom-reconciler-pro ([Direct Checkout](https://gumroad.com/checkout?product=kgnwnn&quantity=1))
 
 ---
 
