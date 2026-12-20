@@ -1,11 +1,30 @@
 /**
  * EcomTax Local Core Engine — Shopee + Lazada + TikTok Shop Reconciler
- * 100% client-side deterministic parser, column mapper, WHT/fee/SKU reconciler & exporters.
+ * 100% client-side deterministic parser, column mapper, WHT/VAT/fee/SKU reconciler & exporters.
  */
 
 import { parseXlsxBuffer, buildXlsxBuffer } from './xlsx-codec.js';
 
 export const FREE_ORDER_LIMIT = 50;
+
+export const ACCOUNTING_DISCLAIMER_TH =
+  'ใช้สำหรับสรุปและกระทบยอดเบื้องต้น กรุณาตรวจสอบใบกำกับภาษีและ 50 ทวิ ร่วมกับนักบัญชีก่อนยื่น ภ.พ.30 / ภ.ง.ด.';
+
+export const ACCOUNTING_DISCLAIMER_EN =
+  'For preliminary reconciliation only. Verify tax invoices and 50 Tawi / PND.53 certificates with your accountant before filing VAT (P.P.30) or income tax.';
+
+export const WHT_LABEL_TH = 'WHT (ตามรายงานแพลตฟอร์ม — ตรวจสอบ 50 ทวิ / ภ.ง.ด.53 กับนักบัญชี)';
+export const WHT_LABEL_EN = 'WHT (Per Platform Report — Verify 50 Tawi / PND.53)';
+
+export const EXCLUDED_STATUS_PATTERNS = [
+  'ยกเลิก',
+  'cancelled',
+  'canceled',
+  'unpaid',
+  'ที่ต้องชำระ',
+  'failed',
+  'ไม่สำเร็จ'
+];
 
 export const CANONICAL_FIELDS = [
   'orderId',
@@ -24,9 +43,18 @@ export const CANONICAL_FIELDS = [
   'status'
 ];
 
+export const EXPENSE_FIELDS = [
+  'sellerDiscount',
+  'commissionFee',
+  'transactionFee',
+  'shippingFee',
+  'serviceFee',
+  'whtTax'
+];
+
 export const HEADER_ALIASES = {
   orderId: [
-    'หมายเลขคำสั่งซื้อ', 'เลขที่คำสั่งซื้อ', 'รหัสคำสั่งซื้อ', 'order id', 'order no',
+    'หมายเลขคำสั่งซื้อ', 'เลขที่คำสั่งซื้อ', 'รหัสคำสั่งซื้อ', 'order id', 'order no.', 'order no',
     'order number', 'order/adjustment id', 'order_id', 'orderid', 'transaction id'
   ],
   orderDate: [
@@ -82,7 +110,7 @@ export const HEADER_ALIASES = {
     'net settlement', 'released amount', 'total settlement amount'
   ],
   status: [
-    'สถานะการสั่งซื้อ', 'สถานะ', 'order status', 'status', 'settlement status'
+    'สถานะการสั่งซื้อ', 'สถานะ', 'order status', 'order item status', 'status', 'settlement status'
   ]
 };
 
@@ -92,6 +120,12 @@ export function normalizeHeader(h) {
     .trim()
     .toLowerCase()
     .replace(/\s+/g, ' ');
+}
+
+export function isExcludedStatus(status) {
+  const s = String(status || '').trim().toLowerCase();
+  if (!s) return false;
+  return EXCLUDED_STATUS_PATTERNS.some((pat) => s.includes(pat));
 }
 
 export function parseNumber(val) {
@@ -163,28 +197,37 @@ export function parseCsvText(csvText) {
   return rows;
 }
 
+function scoreHeaderRow(row) {
+  if (!row || row.length < 2) return -1;
+  let score = 0;
+  for (const cell of row) {
+    const norm = normalizeHeader(cell);
+    if (!norm) continue;
+    let matched = false;
+    for (const aliases of Object.values(HEADER_ALIASES)) {
+      if (aliases.some((a) => norm === a || norm.includes(a))) {
+        score += 2;
+        matched = true;
+        break;
+      }
+    }
+    if (!matched && ['fee name', 'transaction type', 'fee type', 'amount', 'amount (include tax)'].includes(norm)) {
+      score += 2;
+    }
+  }
+  return score;
+}
+
 /**
- * Find the real header row (handles Shopee/Lazada/TikTok exports that have 1-6 title rows at top).
+ * Find the real header row (handles Shopee/Lazada/TikTok exports with metadata rows above headers).
  */
 export function detectHeaderRowIndex(rows) {
-  const scanLimit = Math.min(rows.length, 15);
+  const scanLimit = Math.min(rows.length, 20);
   let bestIdx = 0;
   let bestScore = -1;
 
   for (let r = 0; r < scanLimit; r++) {
-    const row = rows[r];
-    if (!row || row.length < 2) continue;
-    let score = 0;
-    for (const cell of row) {
-      const norm = normalizeHeader(cell);
-      if (!norm) continue;
-      for (const aliases of Object.values(HEADER_ALIASES)) {
-        if (aliases.some((a) => norm === a || norm.includes(a))) {
-          score += 2;
-          break;
-        }
-      }
-    }
+    const score = scoreHeaderRow(rows[r]);
     if (score > bestScore) {
       bestScore = score;
       bestIdx = r;
@@ -193,54 +236,231 @@ export function detectHeaderRowIndex(rows) {
   return bestIdx;
 }
 
+function selectBestXlsxSheet(sheets) {
+  const nonEmpty = sheets.filter((s) => s.rows && s.rows.length > 0);
+  if (nonEmpty.length === 0) return sheets[0] || { name: 'Sheet1', rows: [] };
+  if (nonEmpty.length === 1) return nonEmpty[0];
+
+  let best = nonEmpty[0];
+  let bestTotal = -Infinity;
+
+  for (const sheet of nonEmpty) {
+    const hIdx = detectHeaderRowIndex(sheet.rows);
+    const headerScore = scoreHeaderRow(sheet.rows[hIdx]);
+    const nameLower = String(sheet.name || '').toLowerCase();
+    let nameBonus = 0;
+    if (/(income|order|detail|transaction|settlement|statement|รายการ|คำสั่งซื้อ)/.test(nameLower)) {
+      nameBonus += 6;
+    }
+    if (/^(summary|overview|readme|guide|สรุป)$/.test(nameLower.trim())) {
+      nameBonus -= 4;
+    }
+    const rowBonus = Math.min(sheet.rows.length, 25) * 0.2;
+    const total = headerScore + nameBonus + rowBonus;
+    if (total > bestTotal) {
+      bestTotal = total;
+      best = sheet;
+    }
+  }
+  return best;
+}
+
 export function detectPlatform(headers, filename = '') {
   const joined = `${filename} ${headers.join(' ')}`.toLowerCase();
-  if (joined.includes('shopee') || joined.includes('หมายเลขคำสั่งซื้อ') && joined.includes('จำนวนเงินที่โอน')) {
+  if (joined.includes('shopee') || (joined.includes('หมายเลขคำสั่งซื้อ') && joined.includes('จำนวนเงินที่โอน'))) {
     return 'Shopee';
   }
-  if (joined.includes('lazada') || joined.includes('order number') && joined.includes('seller sku')) {
+  if (joined.includes('lazada') || (joined.includes('order number') && joined.includes('seller sku')) || (joined.includes('fee name') && joined.includes('order no'))) {
     return 'Lazada';
   }
   if (joined.includes('tiktok') || joined.includes('order/adjustment id') || joined.includes('settlement amount')) {
     return 'TikTok Shop';
   }
-  if (joined.includes('shopee')) return 'Shopee';
-  if (joined.includes('lazada')) return 'Lazada';
-  if (joined.includes('tiktok')) return 'TikTok Shop';
   return 'Other';
 }
 
 export function autoMapHeaders(headers) {
   const mapping = {};
   const normalized = headers.map((h) => normalizeHeader(h));
+  const usedCols = new Set();
 
+  // Pass 1: exact alias matches across all fields first
   for (const field of CANONICAL_FIELDS) {
     const aliases = HEADER_ALIASES[field];
-    // 1. Exact match pass
-    let foundIdx = normalized.findIndex((h) => aliases.includes(h));
-    // 2. Partial match pass
-    if (foundIdx === -1) {
-      foundIdx = normalized.findIndex((h) => h && aliases.some((a) => h.includes(a) || (a.length >= 4 && a.includes(h))));
-    }
+    const foundIdx = normalized.findIndex((h, idx) => !usedCols.has(idx) && aliases.includes(h));
     if (foundIdx !== -1) {
       mapping[field] = headers[foundIdx];
+      usedCols.add(foundIdx);
     } else {
       mapping[field] = '';
     }
   }
+
+  // Pass 2: header-contains-alias partial matches for any unmapped fields
+  for (const field of CANONICAL_FIELDS) {
+    if (mapping[field]) continue;
+    const aliases = HEADER_ALIASES[field];
+    const foundIdx = normalized.findIndex((h, idx) => !usedCols.has(idx) && h && aliases.some((a) => h.includes(a)));
+    if (foundIdx !== -1) {
+      mapping[field] = headers[foundIdx];
+      usedCols.add(foundIdx);
+    }
+  }
+
   return mapping;
 }
 
+function classifyVerticalFeeName(feeNameRaw) {
+  const f = normalizeHeader(feeNameRaw);
+  if (!f) return 'serviceFee';
+  if (/(withholding|wht|tax withheld|ภาษีหัก ณ ที่จ่าย|หัก ณ ที่จ่าย)/.test(f)) return 'whtTax';
+  if (/(item price|product price|order amount|merchandise|gross sales|sales revenue|ราคาสินค้า|ยอดขาย)/.test(f)) return 'grossSales';
+  if (/(seller voucher|seller discount|flexi|voucher|rebate|ส่วนลดผู้ขาย|ส่วนลดร้านค้า)/.test(f)) return 'sellerDiscount';
+  if (/(commission|marketplace fee|ค่าคอมมิชชั|ค่าธรรมเนียมการขาย)/.test(f)) return 'commissionFee';
+  if (/(payment fee|transaction fee|payment processing|ค่าธรรมเนียมการทำธุรกรรม|ค่าบริการธุรกรรม)/.test(f)) return 'transactionFee';
+  if (/(shipping|ค่าจัดส่ง|ค่าส่ง)/.test(f)) return 'shippingFee';
+  if (/(payout|settlement|released amount|ยอดโอน)/.test(f)) return 'netPayout';
+  return 'serviceFee';
+}
+
+function tryPivotVerticalLedger(headers, dataRows, fileName) {
+  const norm = headers.map((h) => normalizeHeader(h));
+  const feeNameIdx = norm.findIndex((h) =>
+    ['fee name', 'transaction type', 'fee type', 'charge type', 'ประเภทค่าธรรมเนียม', 'รายการค่าธรรมเนียม'].includes(h) ||
+    h.includes('fee name') ||
+    h.includes('transaction type')
+  );
+  const amountIdx = norm.findIndex((h) =>
+    ['amount', 'amount (include tax)', 'amount(include tax)', 'total amount', 'จำนวนเงิน', 'ยอดเงิน'].includes(h) ||
+    /^amount\b/.test(h)
+  );
+
+  // Only trigger if Fee Name + single Amount column exist and horizontal gross/commission columns are absent
+  const autoMap = autoMapHeaders(headers);
+  if (feeNameIdx === -1 || amountIdx === -1 || (autoMap.grossSales && autoMap.commissionFee)) {
+    return null;
+  }
+
+  const feeNameCol = headers[feeNameIdx];
+  const amountCol = headers[amountIdx];
+  const orderCol = autoMap.orderId || headers[0];
+  const dateCol = autoMap.orderDate || '';
+  const skuCol = autoMap.sku || '';
+  const productCol = autoMap.productName || '';
+  const qtyCol = autoMap.quantity || '';
+  const statusCol = autoMap.status || '';
+
+  const orderMap = new Map();
+  let fallbackCounter = 0;
+
+  for (const row of dataRows) {
+    const orderId = String(row[orderCol] || '').trim() || `LEDGER-${++fallbackCounter}`;
+    const feeName = String(row[feeNameCol] || '').trim();
+    const amt = parseNumber(row[amountCol]);
+    const status = statusCol ? String(row[statusCol] || '').trim() : 'Completed';
+    const orderDate = dateCol ? String(row[dateCol] || '').trim() : '';
+    const sku = skuCol ? String(row[skuCol] || '').trim() : '';
+    const productName = productCol ? String(row[productCol] || '').trim() : '';
+    const qty = qtyCol ? parseNumber(row[qtyCol]) : 0;
+
+    if (!orderMap.has(orderId)) {
+      orderMap.set(orderId, {
+        'Order No.': orderId,
+        'Order Date': orderDate,
+        'Seller SKU': sku,
+        'Product Name': productName,
+        'Quantity': 0,
+        'Gross Sales': 0,
+        'Seller Discount': 0,
+        'Commission Fee': 0,
+        'Transaction Fee': 0,
+        'Shipping Fee': 0,
+        'Service Fee': 0,
+        'WHT': 0,
+        'Net Payout': 0,
+        'Status': status,
+        _signedSum: 0,
+        _hasExplicitPayout: false
+      });
+    }
+
+    const rec = orderMap.get(orderId);
+    if (!rec['Order Date'] && orderDate) rec['Order Date'] = orderDate;
+    if (!rec['Seller SKU'] && sku) rec['Seller SKU'] = sku;
+    if (!rec['Product Name'] && productName) rec['Product Name'] = productName;
+    if (status && isExcludedStatus(status)) rec['Status'] = status;
+    if (qty > 0 && rec['Quantity'] === 0) rec['Quantity'] = qty;
+
+    const bucket = classifyVerticalFeeName(feeName);
+    if (bucket === 'grossSales') {
+      rec['Gross Sales'] = round2(rec['Gross Sales'] + amt);
+      rec._signedSum = round2(rec._signedSum + amt);
+    } else if (bucket === 'netPayout') {
+      rec['Net Payout'] = round2(rec['Net Payout'] + amt);
+      rec._hasExplicitPayout = true;
+    } else {
+      const colKey = {
+        sellerDiscount: 'Seller Discount',
+        commissionFee: 'Commission Fee',
+        transactionFee: 'Transaction Fee',
+        shippingFee: 'Shipping Fee',
+        serviceFee: 'Service Fee',
+        whtTax: 'WHT'
+      }[bucket];
+      rec[colKey] = round2(rec[colKey] + amt);
+      rec._signedSum = round2(rec._signedSum + amt);
+    }
+  }
+
+  const wideHeaders = [
+    'Order No.', 'Order Date', 'Seller SKU', 'Product Name', 'Quantity',
+    'Gross Sales', 'Seller Discount', 'Commission Fee', 'Transaction Fee',
+    'Shipping Fee', 'Service Fee', 'WHT', 'Net Payout', 'Status'
+  ];
+
+  const wideRows = Array.from(orderMap.values()).map((r) => {
+    const out = {};
+    for (const h of wideHeaders) {
+      if (h === 'Net Payout') {
+        out[h] = String(r._hasExplicitPayout ? r['Net Payout'] : r._signedSum);
+      } else if (h === 'Quantity') {
+        out[h] = String(r['Quantity'] > 0 ? r['Quantity'] : 1);
+      } else {
+        out[h] = String(r[h] ?? '');
+      }
+    }
+    return out;
+  });
+
+  const detectedPlatform = detectPlatform(headers, fileName);
+  return {
+    fileName,
+    headers: wideHeaders,
+    dataRows: wideRows,
+    headerRowIndex: 0,
+    selectedSheetName: null,
+    isVerticalLedger: true,
+    detectedPlatform: detectedPlatform === 'Other' ? 'Lazada' : detectedPlatform,
+    suggestedMapping: autoMapHeaders(wideHeaders),
+    previewRows: wideRows.slice(0, 3)
+  };
+}
+
 /**
- * Parse raw CSV text or XLSX ArrayBuffer/Uint8Array into { headers, rows, headerRowIndex, detectedPlatform, suggestedMapping, previewRows }.
+ * Parse raw CSV text or XLSX ArrayBuffer/Uint8Array into structured tabular data.
  */
 export function parseTabularFile({ name = 'upload.csv', content }) {
   const lower = name.toLowerCase();
   let rawRows = [];
+  let selectedSheetName = null;
+  let sheetNames = [];
+
   if (lower.endsWith('.xlsx')) {
     const parsed = parseXlsxBuffer(content);
-    const firstSheet = parsed.sheets.find((s) => s.rows.length > 0) || parsed.sheets[0];
-    rawRows = firstSheet ? firstSheet.rows : [];
+    sheetNames = parsed.sheets.map((s) => s.name);
+    const chosen = selectBestXlsxSheet(parsed.sheets);
+    selectedSheetName = chosen ? chosen.name : null;
+    rawRows = chosen ? chosen.rows : [];
   } else {
     const text = typeof content === 'string' ? content : new TextDecoder('utf-8').decode(content);
     rawRows = parseCsvText(text);
@@ -252,6 +472,9 @@ export function parseTabularFile({ name = 'upload.csv', content }) {
       headers: [],
       dataRows: [],
       headerRowIndex: 0,
+      selectedSheetName,
+      sheetNames,
+      isVerticalLedger: false,
       detectedPlatform: detectPlatform([], name),
       suggestedMapping: autoMapHeaders([]),
       previewRows: []
@@ -268,11 +491,21 @@ export function parseTabularFile({ name = 'upload.csv', content }) {
     return obj;
   });
 
+  const pivoted = tryPivotVerticalLedger(headers, dataRows, name);
+  if (pivoted) {
+    pivoted.selectedSheetName = selectedSheetName;
+    pivoted.sheetNames = sheetNames;
+    return pivoted;
+  }
+
   return {
     fileName: name,
     headers,
     dataRows,
     headerRowIndex: headerIdx,
+    selectedSheetName,
+    sheetNames,
+    isVerticalLedger: false,
     detectedPlatform: detectPlatform(headers, name),
     suggestedMapping: autoMapHeaders(headers),
     previewRows: dataRows.slice(0, 3)
@@ -301,11 +534,154 @@ export function parseSkuCostMap(content, fileName = 'sku-costs.csv') {
     if (!sku) continue;
     skuMap.set(sku.toUpperCase(), {
       sku,
-      unitCost: Math.abs(parseNumber(row[costCol])),
+      unitCost: Math.max(0, parseNumber(row[costCol])),
       productName: nameCol ? String(row[nameCol] || '').trim() : ''
     });
   }
   return skuMap;
+}
+
+/**
+ * Determine whether each expense column in a dataset uses negative-is-expense convention
+ * (e.g. -39.90 commission fee, +39.90 fee refund) so signs normalize consistently.
+ */
+function detectExpenseSignMultipliers(rows, mapping) {
+  const mult = {};
+  for (const field of EXPENSE_FIELDS) {
+    const col = mapping[field];
+    if (!col) {
+      mult[field] = 1;
+      continue;
+    }
+    let sum = 0;
+    let negCount = 0;
+    let posCount = 0;
+    for (const r of rows) {
+      const v = parseNumber(r[col]);
+      if (v === 0) continue;
+      sum += v;
+      if (v < 0) negCount++;
+      else posCount++;
+    }
+    // Negative-is-expense convention when sum < 0 or equal-opposite pair starting negative
+    if (sum < 0 || (sum === 0 && negCount > 0 && negCount >= posCount)) {
+      mult[field] = -1;
+    } else {
+      mult[field] = 1;
+    }
+  }
+  return mult;
+}
+
+function allSameNonZero(values) {
+  const nonZero = values.filter((v) => v !== 0);
+  if (nonZero.length < 2) return false;
+  return nonZero.every((v) => Math.abs(v - nonZero[0]) < 0.005);
+}
+
+function aggregateOrderRows(rowsForOrder) {
+  const first = rowsForOrder[0];
+  if (rowsForOrder.length === 1) {
+    return {
+      ...first,
+      items: [{
+        sku: first.sku || 'UNSPECIFIED',
+        productName: first.productName || first.sku || '-',
+        quantity: first.quantity,
+        grossSales: first.grossSales
+      }]
+    };
+  }
+
+  // Detect Shopee multi-item order deduplication: multiple lines share same Order ID with repeated identical non-zero netPayout
+  const netValues = rowsForOrder.map((r) => r.netPayout);
+  const isRepeatedOrderLevel = allSameNonZero(netValues);
+
+  const itemsMap = new Map();
+  let quantity = 0;
+  let grossSales = 0;
+  let sellerDiscount = 0;
+  let commissionFee = 0;
+  let transactionFee = 0;
+  let shippingFee = 0;
+  let serviceFee = 0;
+  let whtTax = 0;
+  let netPayout = 0;
+  let hasNetPayout = false;
+
+  for (const r of rowsForOrder) {
+    quantity += r.quantity;
+    grossSales = round2(grossSales + r.grossSales);
+    if (r.hasNetPayout) hasNetPayout = true;
+
+    const itemSku = r.sku || 'UNSPECIFIED';
+    if (!itemsMap.has(itemSku)) {
+      itemsMap.set(itemSku, {
+        sku: itemSku,
+        productName: r.productName || itemSku,
+        quantity: 0,
+        grossSales: 0
+      });
+    }
+    const it = itemsMap.get(itemSku);
+    it.quantity += r.quantity;
+    it.grossSales = round2(it.grossSales + r.grossSales);
+  }
+
+  const pickOrderField = (field) => {
+    const vals = rowsForOrder.map((r) => r[field]);
+    if (isRepeatedOrderLevel && allSameNonZero(vals)) {
+      return round2(vals.find((v) => v !== 0) || 0);
+    }
+    return round2(vals.reduce((a, b) => a + b, 0));
+  };
+
+  if (isRepeatedOrderLevel) {
+    sellerDiscount = pickOrderField('sellerDiscount');
+    commissionFee = pickOrderField('commissionFee');
+    transactionFee = pickOrderField('transactionFee');
+    shippingFee = pickOrderField('shippingFee');
+    serviceFee = pickOrderField('serviceFee');
+    whtTax = pickOrderField('whtTax');
+    netPayout = pickOrderField('netPayout');
+  } else {
+    for (const r of rowsForOrder) {
+      sellerDiscount = round2(sellerDiscount + r.sellerDiscount);
+      commissionFee = round2(commissionFee + r.commissionFee);
+      transactionFee = round2(transactionFee + r.transactionFee);
+      shippingFee = round2(shippingFee + r.shippingFee);
+      serviceFee = round2(serviceFee + r.serviceFee);
+      whtTax = round2(whtTax + r.whtTax);
+      netPayout = round2(netPayout + r.netPayout);
+    }
+  }
+
+  const items = Array.from(itemsMap.values());
+  const skus = items.map((i) => i.sku).filter((s) => s !== 'UNSPECIFIED');
+  const displaySku = skus.length > 1 ? skus.join(', ') : (skus[0] || 'UNSPECIFIED');
+  const displayName = items.length > 1
+    ? items.map((i) => i.productName).filter(Boolean).join(', ')
+    : (items[0]?.productName || '-');
+
+  return {
+    orderId: first.orderId,
+    platform: first.platform,
+    orderDate: rowsForOrder.find((r) => r.orderDate)?.orderDate || '',
+    sku: displaySku,
+    productName: displayName,
+    quantity,
+    grossSales,
+    sellerDiscount,
+    commissionFee,
+    transactionFee,
+    shippingFee,
+    serviceFee,
+    whtTax,
+    netPayout,
+    hasNetPayout,
+    status: first.status,
+    items
+  };
 }
 
 /**
@@ -320,101 +696,123 @@ export function reconcileDatasets(datasets, options = {}) {
     vatRate = 0.07
   } = options;
 
-  const orderMap = new Map();
+  const orderRowsMap = new Map();
+  const excludedMap = new Map();
   let rawRowCount = 0;
 
   for (const ds of datasets) {
     const platform = ds.platform || ds.detectedPlatform || 'Other';
     const mapping = ds.mapping || ds.suggestedMapping || {};
     const rows = ds.dataRows || [];
+    const expMult = detectExpenseSignMultipliers(rows, mapping);
 
     for (const row of rows) {
       rawRowCount++;
       const orderIdRaw = mapping.orderId ? String(row[mapping.orderId] || '').trim() : '';
       const orderId = orderIdRaw || `${platform}-ROW-${rawRowCount}`;
       const key = `${platform}::${orderId}`;
+      const status = mapping.status ? String(row[mapping.status] || '').trim() : 'Completed';
 
       const qtyVal = mapping.quantity ? parseNumber(row[mapping.quantity]) : 1;
-      const qty = qtyVal > 0 ? qtyVal : 1;
+      const qty = qtyVal !== 0 ? qtyVal : 1;
+      const gross = mapping.grossSales ? parseNumber(row[mapping.grossSales]) : 0;
 
-      const gross = mapping.grossSales ? Math.abs(parseNumber(row[mapping.grossSales])) : 0;
-      const sellerDiscount = mapping.sellerDiscount ? Math.abs(parseNumber(row[mapping.sellerDiscount])) : 0;
-      const commissionFee = mapping.commissionFee ? Math.abs(parseNumber(row[mapping.commissionFee])) : 0;
-      const transactionFee = mapping.transactionFee ? Math.abs(parseNumber(row[mapping.transactionFee])) : 0;
-      const shippingFee = mapping.shippingFee ? Math.abs(parseNumber(row[mapping.shippingFee])) : 0;
-      const serviceFee = mapping.serviceFee ? Math.abs(parseNumber(row[mapping.serviceFee])) : 0;
-      const whtTax = mapping.whtTax ? Math.abs(parseNumber(row[mapping.whtTax])) : 0;
-      const netPayout = mapping.netPayout ? parseNumber(row[mapping.netPayout]) : 0;
+      const netRawStr = mapping.netPayout ? String(row[mapping.netPayout] ?? '').trim() : '';
+      const hasNetPayout = Boolean(mapping.netPayout && netRawStr !== '');
+      const netPayout = hasNetPayout ? parseNumber(netRawStr) : 0;
+
+      if (isExcludedStatus(status)) {
+        if (!excludedMap.has(key)) {
+          excludedMap.set(key, {
+            orderId,
+            platform,
+            orderDate: mapping.orderDate ? String(row[mapping.orderDate] || '').trim() : '',
+            sku: mapping.sku ? String(row[mapping.sku] || '').trim() : '',
+            status,
+            grossSales: round2(gross),
+            netPayout: round2(netPayout)
+          });
+        }
+        continue;
+      }
+
+      const sellerDiscount = mapping.sellerDiscount ? round2(parseNumber(row[mapping.sellerDiscount]) * expMult.sellerDiscount) : 0;
+      const commissionFee = mapping.commissionFee ? round2(parseNumber(row[mapping.commissionFee]) * expMult.commissionFee) : 0;
+      const transactionFee = mapping.transactionFee ? round2(parseNumber(row[mapping.transactionFee]) * expMult.transactionFee) : 0;
+      const shippingFee = mapping.shippingFee ? round2(parseNumber(row[mapping.shippingFee]) * expMult.shippingFee) : 0;
+      const serviceFee = mapping.serviceFee ? round2(parseNumber(row[mapping.serviceFee]) * expMult.serviceFee) : 0;
+      const whtTax = mapping.whtTax ? round2(parseNumber(row[mapping.whtTax]) * expMult.whtTax) : 0;
 
       const sku = mapping.sku ? String(row[mapping.sku] || '').trim() : '';
       const productName = mapping.productName ? String(row[mapping.productName] || '').trim() : '';
       const orderDate = mapping.orderDate ? String(row[mapping.orderDate] || '').trim() : '';
-      const status = mapping.status ? String(row[mapping.status] || '').trim() : 'Completed';
 
-      if (!orderMap.has(key)) {
-        orderMap.set(key, {
-          orderId,
-          platform,
-          orderDate,
-          sku: sku || 'UNSPECIFIED',
-          productName: productName || sku || '-',
-          quantity: 0,
-          grossSales: 0,
-          sellerDiscount: 0,
-          commissionFee: 0,
-          transactionFee: 0,
-          shippingFee: 0,
-          serviceFee: 0,
-          whtTax: 0,
-          netPayout: 0,
-          status
-        });
-      }
-
-      const acc = orderMap.get(key);
-      if (!acc.orderDate && orderDate) acc.orderDate = orderDate;
-      if (acc.sku === 'UNSPECIFIED' && sku) acc.sku = sku;
-      if ((acc.productName === '-' || !acc.productName) && productName) acc.productName = productName;
-
-      acc.quantity += qty;
-      acc.grossSales = round2(acc.grossSales + gross);
-      acc.sellerDiscount = round2(acc.sellerDiscount + sellerDiscount);
-      acc.commissionFee = round2(acc.commissionFee + commissionFee);
-      acc.transactionFee = round2(acc.transactionFee + transactionFee);
-      acc.shippingFee = round2(acc.shippingFee + shippingFee);
-      acc.serviceFee = round2(acc.serviceFee + serviceFee);
-      acc.whtTax = round2(acc.whtTax + whtTax);
-      acc.netPayout = round2(acc.netPayout + netPayout);
+      if (!orderRowsMap.has(key)) orderRowsMap.set(key, []);
+      orderRowsMap.get(key).push({
+        orderId,
+        platform,
+        orderDate,
+        sku: sku || 'UNSPECIFIED',
+        productName: productName || sku || '-',
+        quantity: qty,
+        grossSales: round2(gross),
+        sellerDiscount,
+        commissionFee,
+        transactionFee,
+        shippingFee,
+        serviceFee,
+        whtTax,
+        netPayout: round2(netPayout),
+        hasNetPayout,
+        status: status || 'Completed'
+      });
     }
   }
 
-  const allOrders = Array.from(orderMap.values()).map((o) => {
+  const allOrders = Array.from(orderRowsMap.values()).map((rowsForOrder) => {
+    const o = aggregateOrderRows(rowsForOrder);
     const totalFees = round2(o.commissionFee + o.transactionFee + o.shippingFee + o.serviceFee);
     const revenueAfterDiscount = round2(o.grossSales - o.sellerDiscount);
     const expectedNet = round2(revenueAfterDiscount - totalFees - o.whtTax);
-    const netPayout = o.netPayout !== 0 ? o.netPayout : expectedNet;
+    const netPayout = o.hasNetPayout ? o.netPayout : expectedNet;
     const discrepancy = round2(netPayout - expectedNet);
 
-    const costEntry = skuCosts.get(String(o.sku || '').toUpperCase());
-    const unitCost = costEntry ? costEntry.unitCost : 0;
-    const cogs = round2(unitCost * o.quantity);
-    const netProfit = round2(netPayout - cogs);
-    const vatOutput = vatRegistered ? round2(revenueAfterDiscount - revenueAfterDiscount / (1 + vatRate)) : 0;
+    const salesExVat = vatRegistered ? round2(revenueAfterDiscount / (1 + vatRate)) : revenueAfterDiscount;
+    const vatOutput = vatRegistered ? round2(revenueAfterDiscount - salesExVat) : 0;
+    const feesExVat = vatRegistered ? round2(totalFees / (1 + vatRate)) : totalFees;
+    const inputVatOnFees = vatRegistered ? round2(totalFees - feesExVat) : 0;
+
+    let cogs = 0;
+    const itemsWithCost = o.items.map((item) => {
+      const costEntry = skuCosts.get(String(item.sku || '').toUpperCase());
+      const unitCost = costEntry ? costEntry.unitCost : 0;
+      const itemCogs = round2(unitCost * item.quantity);
+      cogs = round2(cogs + itemCogs);
+      return { ...item, unitCost, cogs: itemCogs };
+    });
+
+    const unitCost = itemsWithCost.length === 1 ? itemsWithCost[0].unitCost : 0;
+    const netProfit = round2(salesExVat - feesExVat - cogs);
 
     return {
       ...o,
+      items: itemsWithCost,
       totalFees,
       revenueAfterDiscount,
+      salesExVat,
+      vatOutput,
+      feesExVat,
+      inputVatOnFees,
       expectedNet,
       netPayout,
       discrepancy,
       unitCost,
       cogs,
-      netProfit,
-      vatOutput
+      netProfit
     };
   });
 
+  const excludedOrders = Array.from(excludedMap.values());
   const totalOrderCount = allOrders.length;
   const truncated = !isPro && totalOrderCount > freeLimit;
   const processedOrders = truncated ? allOrders.slice(0, freeLimit) : allOrders;
@@ -425,23 +823,29 @@ export function reconcileDatasets(datasets, options = {}) {
   const totals = {
     orderCount: processedOrders.length,
     totalUploadedOrders: totalOrderCount,
+    excludedOrderCount: excludedOrders.length,
     truncated,
     freeLimit,
+    vatRegistered,
     units: 0,
     grossSales: 0,
     sellerDiscount: 0,
     revenueAfterDiscount: 0,
+    salesExVat: 0,
+    vatOutput: 0,
     commissionFee: 0,
     transactionFee: 0,
     shippingFee: 0,
     serviceFee: 0,
     totalFees: 0,
+    feesExVat: 0,
+    inputVatOnFees: 0,
     whtTax: 0,
     netPayout: 0,
     discrepancy: 0,
     cogs: 0,
     netProfit: 0,
-    vatOutput: 0
+    marginPct: 0
   };
 
   for (const o of processedOrders) {
@@ -449,17 +853,20 @@ export function reconcileDatasets(datasets, options = {}) {
     totals.grossSales = round2(totals.grossSales + o.grossSales);
     totals.sellerDiscount = round2(totals.sellerDiscount + o.sellerDiscount);
     totals.revenueAfterDiscount = round2(totals.revenueAfterDiscount + o.revenueAfterDiscount);
+    totals.salesExVat = round2(totals.salesExVat + o.salesExVat);
+    totals.vatOutput = round2(totals.vatOutput + o.vatOutput);
     totals.commissionFee = round2(totals.commissionFee + o.commissionFee);
     totals.transactionFee = round2(totals.transactionFee + o.transactionFee);
     totals.shippingFee = round2(totals.shippingFee + o.shippingFee);
     totals.serviceFee = round2(totals.serviceFee + o.serviceFee);
     totals.totalFees = round2(totals.totalFees + o.totalFees);
+    totals.feesExVat = round2(totals.feesExVat + o.feesExVat);
+    totals.inputVatOnFees = round2(totals.inputVatOnFees + o.inputVatOnFees);
     totals.whtTax = round2(totals.whtTax + o.whtTax);
     totals.netPayout = round2(totals.netPayout + o.netPayout);
     totals.discrepancy = round2(totals.discrepancy + o.discrepancy);
     totals.cogs = round2(totals.cogs + o.cogs);
     totals.netProfit = round2(totals.netProfit + o.netProfit);
-    totals.vatOutput = round2(totals.vatOutput + o.vatOutput);
 
     if (!platformBuckets.has(o.platform)) {
       platformBuckets.set(o.platform, {
@@ -469,11 +876,15 @@ export function reconcileDatasets(datasets, options = {}) {
         grossSales: 0,
         sellerDiscount: 0,
         revenueAfterDiscount: 0,
+        salesExVat: 0,
+        vatOutput: 0,
         commissionFee: 0,
         transactionFee: 0,
         shippingFee: 0,
         serviceFee: 0,
         totalFees: 0,
+        feesExVat: 0,
+        inputVatOnFees: 0,
         whtTax: 0,
         netPayout: 0,
         cogs: 0,
@@ -486,50 +897,74 @@ export function reconcileDatasets(datasets, options = {}) {
     pb.grossSales = round2(pb.grossSales + o.grossSales);
     pb.sellerDiscount = round2(pb.sellerDiscount + o.sellerDiscount);
     pb.revenueAfterDiscount = round2(pb.revenueAfterDiscount + o.revenueAfterDiscount);
+    pb.salesExVat = round2(pb.salesExVat + o.salesExVat);
+    pb.vatOutput = round2(pb.vatOutput + o.vatOutput);
     pb.commissionFee = round2(pb.commissionFee + o.commissionFee);
     pb.transactionFee = round2(pb.transactionFee + o.transactionFee);
     pb.shippingFee = round2(pb.shippingFee + o.shippingFee);
     pb.serviceFee = round2(pb.serviceFee + o.serviceFee);
     pb.totalFees = round2(pb.totalFees + o.totalFees);
+    pb.feesExVat = round2(pb.feesExVat + o.feesExVat);
+    pb.inputVatOnFees = round2(pb.inputVatOnFees + o.inputVatOnFees);
     pb.whtTax = round2(pb.whtTax + o.whtTax);
     pb.netPayout = round2(pb.netPayout + o.netPayout);
     pb.cogs = round2(pb.cogs + o.cogs);
     pb.netProfit = round2(pb.netProfit + o.netProfit);
 
-    const skuKey = o.sku || 'UNSPECIFIED';
-    if (!skuBuckets.has(skuKey)) {
-      skuBuckets.set(skuKey, {
-        sku: skuKey,
-        productName: o.productName || skuKey,
-        orderCount: 0,
-        units: 0,
-        grossSales: 0,
-        totalFees: 0,
-        whtTax: 0,
-        netPayout: 0,
-        unitCost: o.unitCost,
-        cogs: 0,
-        netProfit: 0,
-        marginPct: 0
-      });
-    }
-    const sb = skuBuckets.get(skuKey);
-    sb.orderCount += 1;
-    sb.units += o.quantity;
-    sb.grossSales = round2(sb.grossSales + o.grossSales);
-    sb.totalFees = round2(sb.totalFees + o.totalFees);
-    sb.whtTax = round2(sb.whtTax + o.whtTax);
-    sb.netPayout = round2(sb.netPayout + o.netPayout);
-    sb.cogs = round2(sb.cogs + o.cogs);
-    sb.netProfit = round2(sb.netProfit + o.netProfit);
-    sb.marginPct = sb.netPayout > 0 ? round2((sb.netProfit / sb.netPayout) * 100) : 0;
+    // Allocate order-level salesExVat, feesExVat, and netPayout across SKU items proportionally
+    const totalItemGross = o.items.reduce((acc, it) => acc + it.grossSales, 0);
+    o.items.forEach((item, idx) => {
+      const share = totalItemGross !== 0 ? item.grossSales / totalItemGross : (1 / o.items.length);
+      const isLast = idx === o.items.length - 1;
+      const itemSalesExVat = isLast ? round2(o.salesExVat - o.items.slice(0, idx).reduce((a, _, i) => a + round2(o.salesExVat * (totalItemGross !== 0 ? o.items[i].grossSales / totalItemGross : 1 / o.items.length)), 0)) : round2(o.salesExVat * share);
+      const itemFeesExVat = isLast ? round2(o.feesExVat - o.items.slice(0, idx).reduce((a, _, i) => a + round2(o.feesExVat * (totalItemGross !== 0 ? o.items[i].grossSales / totalItemGross : 1 / o.items.length)), 0)) : round2(o.feesExVat * share);
+      const itemTotalFees = isLast ? round2(o.totalFees - o.items.slice(0, idx).reduce((a, _, i) => a + round2(o.totalFees * (totalItemGross !== 0 ? o.items[i].grossSales / totalItemGross : 1 / o.items.length)), 0)) : round2(o.totalFees * share);
+      const itemWht = isLast ? round2(o.whtTax - o.items.slice(0, idx).reduce((a, _, i) => a + round2(o.whtTax * (totalItemGross !== 0 ? o.items[i].grossSales / totalItemGross : 1 / o.items.length)), 0)) : round2(o.whtTax * share);
+      const itemNetPayout = isLast ? round2(o.netPayout - o.items.slice(0, idx).reduce((a, _, i) => a + round2(o.netPayout * (totalItemGross !== 0 ? o.items[i].grossSales / totalItemGross : 1 / o.items.length)), 0)) : round2(o.netPayout * share);
+      const itemProfit = round2(itemSalesExVat - itemFeesExVat - item.cogs);
+
+      const skuKey = item.sku || 'UNSPECIFIED';
+      if (!skuBuckets.has(skuKey)) {
+        skuBuckets.set(skuKey, {
+          sku: skuKey,
+          productName: item.productName || skuKey,
+          orderCount: 0,
+          units: 0,
+          grossSales: 0,
+          salesExVat: 0,
+          totalFees: 0,
+          feesExVat: 0,
+          whtTax: 0,
+          netPayout: 0,
+          unitCost: item.unitCost,
+          cogs: 0,
+          netProfit: 0,
+          marginPct: 0
+        });
+      }
+      const sb = skuBuckets.get(skuKey);
+      sb.orderCount += 1;
+      sb.units += item.quantity;
+      sb.grossSales = round2(sb.grossSales + item.grossSales);
+      sb.salesExVat = round2(sb.salesExVat + itemSalesExVat);
+      sb.totalFees = round2(sb.totalFees + itemTotalFees);
+      sb.feesExVat = round2(sb.feesExVat + itemFeesExVat);
+      sb.whtTax = round2(sb.whtTax + itemWht);
+      sb.netPayout = round2(sb.netPayout + itemNetPayout);
+      sb.cogs = round2(sb.cogs + item.cogs);
+      sb.netProfit = round2(sb.netProfit + itemProfit);
+      sb.marginPct = sb.salesExVat > 0 ? round2((sb.netProfit / sb.salesExVat) * 100) : 0;
+    });
   }
+
+  totals.marginPct = totals.salesExVat > 0 ? round2((totals.netProfit / totals.salesExVat) * 100) : 0;
 
   return {
     orders: processedOrders,
+    excludedOrders,
     totals,
     byPlatform: Array.from(platformBuckets.values()),
-    bySku: Array.from(skuBuckets.values()).sort((a, b) => b.netPayout - a.netPayout)
+    bySku: Array.from(skuBuckets.values()).sort((a, b) => b.salesExVat - a.salesExVat)
   };
 }
 
@@ -555,17 +990,20 @@ export function exportUtf8BomCsv(reconciled) {
     'Qty',
     'Gross Sales (THB)',
     'Seller Discount (THB)',
-    'Net Revenue Base (THB)',
+    'Total Incl. VAT (THB)',
+    'Pre-VAT Base (THB)',
+    'Output VAT 7% (THB)',
     'Commission Fee (THB)',
     'Transaction Fee (THB)',
     'Shipping Fee (THB)',
     'Service Fee (THB)',
     'Total Platform Fees (THB)',
-    'WHT 3% (THB)',
-    'Net Bank Payout (THB)',
+    'Fees Ex-VAT (THB)',
+    WHT_LABEL_EN,
+    'Net Cash Payout (THB)',
     'Diff (THB)',
     'COGS (THB)',
-    'Net Profit (THB)',
+    'Operating Net Profit (THB)',
     'Status'
   ];
 
@@ -581,11 +1019,14 @@ export function exportUtf8BomCsv(reconciled) {
       o.grossSales.toFixed(2),
       o.sellerDiscount.toFixed(2),
       o.revenueAfterDiscount.toFixed(2),
+      o.salesExVat.toFixed(2),
+      o.vatOutput.toFixed(2),
       o.commissionFee.toFixed(2),
       o.transactionFee.toFixed(2),
       o.shippingFee.toFixed(2),
       o.serviceFee.toFixed(2),
       o.totalFees.toFixed(2),
+      o.feesExVat.toFixed(2),
       o.whtTax.toFixed(2),
       o.netPayout.toFixed(2),
       o.discrepancy.toFixed(2),
@@ -606,53 +1047,63 @@ export function exportMultiSheetXlsx(reconciled) {
       'จำนวนชิ้น (Units)',
       'ยอดขายเต็ม (Gross Sales)',
       'ส่วนลดร้านค้า (Seller Discount)',
-      'รายได้สุทธิฐานภาษี (Net Revenue Base)',
+      'ยอดขายรวม VAT (Total Incl. VAT)',
+      'ยอดขายก่อน VAT (Pre-VAT Base)',
+      'ภาษีขาย 7% (Output VAT)',
       'ค่าคอมมิชชั่น (Commission)',
       'ค่าธรรมเนียมธุรกรรม (Transaction Fee)',
       'ค่าจัดส่งผู้ขาย (Shipping Fee)',
       'ค่าบริการอื่น (Service Fee)',
       'รวมค่าธรรมเนียม (Total Fees)',
-      'ภาษีหัก ณ ที่จ่าย (WHT 3%)',
-      'ยอดโอนสุทธิเข้าธนาคาร (Net Payout)',
+      'ค่าธรรมเนียมก่อน VAT (Fees Ex-VAT)',
+      WHT_LABEL_TH,
+      'ยอดโอนสุทธิเข้าธนาคาร (Net Cash Payout)',
       'ต้นทุนสินค้า (COGS)',
-      'กำไรสุทธิ (Net Profit)'
+      'กำไรจากการดำเนินงาน (Operating Net Profit)'
     ]
   ];
 
   for (const p of reconciled.byPlatform) {
     summaryRows.push([
       p.platform, p.orderCount, p.units, p.grossSales, p.sellerDiscount,
-      p.revenueAfterDiscount, p.commissionFee, p.transactionFee, p.shippingFee,
-      p.serviceFee, p.totalFees, p.whtTax, p.netPayout, p.cogs, p.netProfit
+      p.revenueAfterDiscount, p.salesExVat, p.vatOutput,
+      p.commissionFee, p.transactionFee, p.shippingFee, p.serviceFee,
+      p.totalFees, p.feesExVat, p.whtTax, p.netPayout, p.cogs, p.netProfit
     ]);
   }
   const t = reconciled.totals;
   summaryRows.push([
     'TOTAL (รวมทุกแพลตฟอร์ม)', t.orderCount, t.units, t.grossSales, t.sellerDiscount,
-    t.revenueAfterDiscount, t.commissionFee, t.transactionFee, t.shippingFee,
-    t.serviceFee, t.totalFees, t.whtTax, t.netPayout, t.cogs, t.netProfit
+    t.revenueAfterDiscount, t.salesExVat, t.vatOutput,
+    t.commissionFee, t.transactionFee, t.shippingFee, t.serviceFee,
+    t.totalFees, t.feesExVat, t.whtTax, t.netPayout, t.cogs, t.netProfit
   ]);
+  summaryRows.push([]);
+  summaryRows.push([`หมายเหตุ: ${ACCOUNTING_DISCLAIMER_TH}`]);
+  if (t.excludedOrderCount > 0) {
+    summaryRows.push([`รายการที่ถูกคัดออก (ยกเลิก / ยังไม่ชำระ / ไม่สำเร็จ): ${t.excludedOrderCount} ออเดอร์ (ดูรายละเอียดในชีต Excluded_Cancelled)`]);
+  }
 
   const orderRows = [
     [
       'Order ID', 'Platform', 'Order Date', 'SKU', 'Product Name', 'Qty',
-      'Gross Sales', 'Seller Discount', 'Net Revenue Base',
+      'Gross Sales', 'Seller Discount', 'Total Incl. VAT', 'Pre-VAT Base', 'Output VAT 7%',
       'Commission Fee', 'Transaction Fee', 'Shipping Fee', 'Service Fee',
-      'Total Fees', 'WHT 3%', 'Net Payout', 'Discrepancy', 'COGS', 'Net Profit', 'Status'
+      'Total Fees', 'Fees Ex-VAT', WHT_LABEL_TH, 'Net Cash Payout', 'Discrepancy', 'COGS', 'Operating Net Profit', 'Status'
     ],
     ...reconciled.orders.map((o) => [
       o.orderId, o.platform, o.orderDate, o.sku, o.productName, o.quantity,
-      o.grossSales, o.sellerDiscount, o.revenueAfterDiscount,
+      o.grossSales, o.sellerDiscount, o.revenueAfterDiscount, o.salesExVat, o.vatOutput,
       o.commissionFee, o.transactionFee, o.shippingFee, o.serviceFee,
-      o.totalFees, o.whtTax, o.netPayout, o.discrepancy, o.cogs, o.netProfit, o.status
+      o.totalFees, o.feesExVat, o.whtTax, o.netPayout, o.discrepancy, o.cogs, o.netProfit, o.status
     ])
   ];
 
   const skuRows = [
-    ['SKU', 'Product Name', 'Orders', 'Units', 'Gross Sales', 'Total Fees', 'WHT 3%', 'Net Payout', 'Unit Cost', 'COGS', 'Net Profit', 'Margin (%)'],
+    ['SKU', 'Product Name', 'Orders', 'Units', 'Gross Sales', 'Pre-VAT Base (Net Sales)', 'Fees Ex-VAT', WHT_LABEL_TH, 'Net Cash Payout', 'Unit Cost', 'COGS', 'Operating Net Profit', 'Margin % (Profit / Net Sales)'],
     ...reconciled.bySku.map((s) => [
       s.sku, s.productName, s.orderCount, s.units, s.grossSales,
-      s.totalFees, s.whtTax, s.netPayout, s.unitCost, s.cogs, s.netProfit, s.marginPct
+      s.salesExVat, s.feesExVat, s.whtTax, s.netPayout, s.unitCost, s.cogs, s.netProfit, s.marginPct
     ])
   ];
 
@@ -663,11 +1114,14 @@ export function exportMultiSheetXlsx(reconciled) {
       'ช่องทางขาย (Platform)',
       'รหัสสินค้า (SKU)',
       'รายละเอียด (Description)',
-      'ยอดขายฐานภาษี (Taxable Sales)',
-      'ภาษีขาย VAT 7% (Output VAT)',
-      'ค่าธรรมเนียมแพลตฟอร์ม (Platform Expense)',
-      'ภาษีหัก ณ ที่จ่าย 3% (WHT Receivable)',
-      'ยอดรับเงินเข้าบัญชี (Net Cash Received)'
+      'ยอดขายก่อน VAT (Pre-VAT Base)',
+      'ภาษีขาย 7% (Output VAT)',
+      'ยอดขายรวม VAT (Total Incl. VAT)',
+      'ค่าธรรมเนียมก่อน VAT (Fees Ex-VAT)',
+      'ภาษีซื้อค่าธรรมเนียม (Input VAT)',
+      'ค่าธรรมเนียมรวม (Total Platform Expense)',
+      WHT_LABEL_TH,
+      'ยอดรับเงินสุทธิเข้าบัญชี (Net Cash Payout)'
     ],
     ...reconciled.orders.map((o) => [
       o.orderDate,
@@ -675,20 +1129,35 @@ export function exportMultiSheetXlsx(reconciled) {
       o.platform,
       o.sku,
       `ขายสินค้าออนไลน์ ${o.platform} - ${o.productName}`,
-      o.revenueAfterDiscount,
+      o.salesExVat,
       o.vatOutput,
+      o.revenueAfterDiscount,
+      o.feesExVat,
+      o.inputVatOnFees,
       o.totalFees,
       o.whtTax,
       o.netPayout
     ])
   ];
 
-  return buildXlsxBuffer([
+  const sheets = [
     { name: 'Summary_Tax_TH', rows: summaryRows },
     { name: 'Orders_Reconciled', rows: orderRows },
     { name: 'SKU_Profit', rows: skuRows },
     { name: 'FlowAccount_PEAK_Import', rows: flowAccountRows }
-  ]);
+  ];
+
+  if (reconciled.excludedOrders && reconciled.excludedOrders.length > 0) {
+    sheets.push({
+      name: 'Excluded_Cancelled',
+      rows: [
+        ['Order ID', 'Platform', 'Order Date', 'SKU', 'Status', 'Gross Sales (Excluded)', 'Net Payout (Excluded)'],
+        ...reconciled.excludedOrders.map((e) => [e.orderId, e.platform, e.orderDate, e.sku, e.status, e.grossSales, e.netPayout])
+      ]
+    });
+  }
+
+  return buildXlsxBuffer(sheets);
 }
 
 // ============================================================================

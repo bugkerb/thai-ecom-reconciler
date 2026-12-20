@@ -1,6 +1,10 @@
 import {
   FREE_ORDER_LIMIT,
   CANONICAL_FIELDS,
+  ACCOUNTING_DISCLAIMER_TH,
+  ACCOUNTING_DISCLAIMER_EN,
+  WHT_LABEL_TH,
+  WHT_LABEL_EN,
   parseTabularFile,
   parseSkuCostMap,
   reconcileDatasets,
@@ -146,6 +150,7 @@ function recomputeAndRender() {
   if (state.datasets.length === 0) {
     $('resultsSection').classList.add('hidden');
     $('limitAlert').classList.add('hidden');
+    if ($('excludedAlert')) $('excludedAlert').classList.add('hidden');
     $('diffAlert').classList.add('hidden');
     $('clearAllBtn').classList.add('hidden');
     renderFileList();
@@ -163,6 +168,10 @@ function recomputeAndRender() {
   renderFileList();
   renderAlerts();
   renderKpis();
+  const discEl = $('accountingDisclaimer');
+  if (discEl) {
+    discEl.textContent = `ℹ️ ${state.lang === 'th' ? ACCOUNTING_DISCLAIMER_TH : ACCOUNTING_DISCLAIMER_EN}`;
+  }
   renderPlatformTable();
   renderSkuTable();
   renderOrdersTable();
@@ -237,6 +246,18 @@ function renderAlerts() {
     limitEl.classList.add('hidden');
   }
 
+  const excludedEl = $('excludedAlert');
+  if (excludedEl) {
+    if (totals.excludedOrderCount > 0) {
+      excludedEl.textContent = state.lang === 'th'
+        ? `🚫 คัดออเดอร์ที่ ยกเลิก / ยังไม่ชำระ / ไม่สำเร็จ ออกแล้ว ${totals.excludedOrderCount} ออเดอร์ (ไม่นำไปคำนวณรายได้ ภาษี และกำไร)`
+        : `🚫 Excluded ${totals.excludedOrderCount} cancelled / unpaid / failed order(s) from revenue, VAT, fees, and profit.`;
+      excludedEl.classList.remove('hidden');
+    } else {
+      excludedEl.classList.add('hidden');
+    }
+  }
+
   const diffEl = $('diffAlert');
   const absDiff = Math.abs(totals.discrepancy);
   if (absDiff < 0.05) {
@@ -258,33 +279,39 @@ function renderKpis() {
   const th = state.lang === 'th';
   const cards = [
     {
-      label: th ? 'ยอดขายเต็ม (Gross Sales)' : 'Gross Sales',
-      val: `฿${fmt(totals.grossSales)}`,
-      sub: `${totals.orderCount} orders • ${totals.units} units`,
+      label: th ? 'ยอดขายเต็ม / ฐานก่อน VAT' : 'Gross Sales / Pre-VAT Base',
+      val: `฿${fmt(state.vatRegistered ? totals.salesExVat : totals.grossSales)}`,
+      sub: state.vatRegistered
+        ? `Gross ฿${fmt(totals.grossSales)} • VAT 7% ฿${fmt(totals.vatOutput)} • ${totals.orderCount} orders`
+        : `${totals.orderCount} orders • ${totals.units} units`,
       cls: ''
     },
     {
       label: th ? 'รวมค่าธรรมเนียม + ส่วนลด' : 'Platform Fees & Discounts',
-      val: `-฿${fmt(totals.totalFees + totals.sellerDiscount)}`,
-      sub: `Com ฿${fmt(totals.commissionFee)} • Tx ฿${fmt(totals.transactionFee)} • Ship ฿${fmt(totals.shippingFee)}`,
+      val: `-฿${fmt((state.vatRegistered ? totals.feesExVat : totals.totalFees) + totals.sellerDiscount)}`,
+      sub: state.vatRegistered
+        ? `Fees Ex-VAT ฿${fmt(totals.feesExVat)} (Input VAT ฿${fmt(totals.inputVatOnFees)})`
+        : `Com ฿${fmt(totals.commissionFee)} • Tx ฿${fmt(totals.transactionFee)} • Ship ฿${fmt(totals.shippingFee)}`,
       cls: 'expense'
     },
     {
-      label: th ? 'ภาษีหัก ณ ที่จ่าย (WHT 3%)' : 'Withholding Tax (WHT)',
+      label: th ? WHT_LABEL_TH : WHT_LABEL_EN,
       val: `฿${fmt(totals.whtTax)}`,
-      sub: th ? 'ใช้ประกอบเครดิตภาษี ภ.ง.ด. / 50 ทวิ' : 'Tax credit certificate receivable',
+      sub: th ? 'แสดงตามรายงานแพลตฟอร์ม (ไม่หักอัตโนมัติ)' : 'Per uploaded file only',
       cls: ''
     },
     {
-      label: th ? 'ยอดโอนสุทธิเข้าธนาคาร' : 'Net Bank Payout',
+      label: th ? 'ยอดเงินโอนสุทธิเข้าธนาคาร (Net Cash)' : 'Net Cash Payout',
       val: `฿${fmt(totals.netPayout)}`,
       sub: state.vatRegistered ? `Output VAT 7%: ฿${fmt(totals.vatOutput)}` : (th ? 'ยังไม่เปิดโหมด VAT 7%' : 'VAT 7% toggle off'),
       cls: 'positive'
     },
     {
-      label: th ? 'กำไรสุทธิหลังหักต้นทุน (COGS)' : 'Net Profit (After COGS)',
+      label: th ? 'กำไรจากการดำเนินงาน (Operating Profit)' : 'Operating Net Profit',
       val: `฿${fmt(totals.netProfit)}`,
-      sub: totals.cogs > 0 ? `COGS: ฿${fmt(totals.cogs)}` : (th ? 'อัปโหลดต้นทุน SKU เพื่อหัก COGS' : 'Upload SKU costs to deduct COGS'),
+      sub: totals.cogs > 0
+        ? `COGS: ฿${fmt(totals.cogs)} • Margin: ${totals.marginPct.toFixed(1)}%`
+        : (th ? `Margin: ${totals.marginPct.toFixed(1)}% (อัปโหลดต้นทุน SKU เพื่อหัก COGS)` : `Margin: ${totals.marginPct.toFixed(1)}%`),
       cls: 'positive'
     }
   ];
@@ -364,11 +391,12 @@ function renderSkuTable() {
           <th class="num">Orders</th>
           <th class="num">Units</th>
           <th class="num">Gross Sales</th>
-          <th class="num">Platform Fees</th>
-          <th class="num">Net Payout</th>
+          <th class="num">Net Sales (Ex-VAT)</th>
+          <th class="num">Fees (Ex-VAT)</th>
+          <th class="num">Net Cash Payout</th>
           <th class="num">Unit Cost</th>
           <th class="num">COGS</th>
-          <th class="num">Net Profit</th>
+          <th class="num">Operating Profit</th>
           <th class="num">Margin %</th>
         </tr>
       </thead>
@@ -380,7 +408,8 @@ function renderSkuTable() {
             <td class="num">${s.orderCount}</td>
             <td class="num">${s.units}</td>
             <td class="num">${fmt(s.grossSales)}</td>
-            <td class="num">${fmt(s.totalFees)}</td>
+            <td class="num">${fmt(s.salesExVat)}</td>
+            <td class="num">${fmt(s.feesExVat)}</td>
             <td class="num">${fmt(s.netPayout)}</td>
             <td class="num">${fmt(s.unitCost)}</td>
             <td class="num">${fmt(s.cogs)}</td>
