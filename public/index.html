@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>EcomTax Local — รวมยอดขาย-ค่าธรรมเนียม-ภาษี Shopee + Lazada + TikTok Shop (100% Local)</title>
+  <meta name="description" content="โปรแกรมรวมยอดขาย ค่าธรรมเนียม คอมมิชชัน ภาษีหัก ณ ที่จ่าย 3% และกำไรสุทธิต่อ SKU สำหรับผู้ขาย Shopee, Lazada, TikTok Shop รันในเบราว์เซอร์ 100% ไม่ต้องอัปโหลดข้อมูลขึ้นเซิร์ฟเวอร์" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="privacy-banner" data-i18n="privacyBanner">
+    🔒 ประมวลผลในเบราว์เซอร์ของคุณ 100% — ข้อมูลยอดขายและไฟล์ Excel/CSV ไม่ถูกอัปโหลดขึ้นเซิร์ฟเวอร์ใดๆ
+  </div>
+
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <div class="brand-logo">ET</div>
+        <div>
+          <div class="brand-title">EcomTax Local <span id="planBadge" class="badge badge-teal">FREE (≤ 50 orders)</span></div>
+          <div class="brand-sub" data-i18n="brandSub">Shopee + Lazada + TikTok Shop Tax &amp; Profit Reconciler</div>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="langToggle" class="btn btn-outline btn-sm" type="button">🌐 EN / ไทย</button>
+        <button id="openProModalBtn" class="btn btn-accent btn-sm" type="button" data-i18n="unlockBtn">🔑 ปลดล็อก Pro ($15)</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <div class="hero-card">
+        <div>
+          <div class="badge-row">
+            <span class="badge badge-teal" data-i18n="badgeOffline">100% Client-Side / Offline-Ready</span>
+            <span class="badge badge-orange" data-i18n="badgeTax">แยกยอดขายเต็ม + WHT 3% + ค่าธรรมเนียม</span>
+            <span class="badge badge-green" data-i18n="badgeFlow">พร้อมส่งเข้า FlowAccount / PEAK</span>
+          </div>
+          <h1 data-i18n="heroTitle">รวมยอดขาย Shopee + Lazada + TikTok Shop ใน 10 วินาที — ไม่ต้องจ่ายรายเดือน</h1>
+          <p data-i18n="heroDesc">
+            ลากวางไฟล์ .CSV หรือ .XLSX จาก Seller Center เพื่อแยก ยอดขายเต็ม (Gross) vs ค่าคอมมิชชัน/ค่าธุรกรรม/ค่าส่ง/ส่วนลด vs ภาษีหัก ณ ที่จ่าย 3% และกำไรสุทธิต่อ SKU พร้อม Export เป็น Excel &amp; CSV ภาษาไทยไม่เพี้ยน
+          </p>
+          <div class="cta-row">
+            <button id="loadSampleBtn" class="btn btn-primary" type="button" data-i18n="loadSampleBtn">⚡ โหลดตัวอย่าง 3 แพลตฟอร์ม (16 ออเดอร์)</button>
+            <button id="chooseFilesBtn" class="btn btn-outline" type="button" data-i18n="chooseFilesBtn">📂 เลือกไฟล์ .CSV / .XLSX</button>
+            <a class="btn btn-outline" href="https://github.com/bugkerb/thai-ecom-reconciler" target="_blank" rel="noopener">GitHub (MIT Lite)</a>
+          </div>
+        </div>
+
+        <div class="compare-box">
+          <h3 data-i18n="compareTitle">ทำไมร้านค้าออนไลน์เลือก EcomTax Local?</h3>
+          <ul class="compare-list">
+            <li><span>FlowAccount / PEAK / ZORT</span><strong>฿599–฿1,990+ / เดือน</strong></li>
+            <li><span>จ้างแอดมิน/ทำ Excel เอง</span><strong>เสียเวลา 4–8 ชม. / เดือน</strong></li>
+            <li><span>ลงบัญชีผิดเป็น "ยอดโอนสุทธิ"</span><strong>เสี่ยงภาษีย้อนหลัง</strong></li>
+            <li><span>EcomTax Local Pro</span><strong style="color: var(--primary);">จ่ายครั้งเดียว $15 (~฿490)</strong></li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header">
+        <h2 class="panel-title" data-i18n="step1Title">1. นำเข้าไฟล์รายงานจาก Seller Center (.CSV หรือ .XLSX)</h2>
+        <button id="clearAllBtn" class="btn btn-outline btn-sm hidden" type="button" data-i18n="clearAll">ล้างไฟล์ทั้งหมด</button>
+      </div>
+
+      <div class="upload-grid">
+        <div id="dropzone" class="dropzone" tabindex="0">
+          <strong data-i18n="dropTitle">ลากวางไฟล์ .csv / .xlsx จาก Shopee, Lazada, TikTok Shop ที่นี่</strong>
+          <span data-i18n="dropSub">รองรับทั้งหัวคอลัมน์ภาษาไทยและอังกฤษ • รวมหลายไฟล์พร้อมกันได้ • ข้อมูลไม่ออกนอกเครื่อง</span>
+          <input id="fileInput" type="file" accept=".csv,.xlsx" multiple class="hidden" />
+        </div>
+
+        <div class="side-controls">
+          <div>
+            <strong style="font-size:13.5px;" data-i18n="skuCostLabel">ไฟล์ต้นทุนสินค้าต่อ SKU (ไม่บังคับ)</strong>
+            <div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap;">
+              <button id="skuFileBtn" class="btn btn-outline btn-sm" type="button" data-i18n="uploadSkuBtn">📊 อัปโหลดต้นทุน SKU</button>
+              <button id="sampleSkuBtn" class="btn btn-outline btn-sm" type="button" data-i18n="sampleSkuBtn">ใช้ต้นทุนตัวอย่าง</button>
+              <input id="skuInput" type="file" accept=".csv,.xlsx" class="hidden" />
+            </div>
+            <div id="skuStatus" style="font-size:12px;color:var(--muted);margin-top:4px;"></div>
+          </div>
+
+          <label class="toggle-line">
+            <input id="vatToggle" type="checkbox" />
+            <span data-i18n="vatLabel">ร้านค้าจด VAT 7% (แยกภาษีขาย Output VAT ในชีต FlowAccount/PEAK)</span>
+          </label>
+        </div>
+      </div>
+
+      <div id="fileList" class="file-list"></div>
+    </section>
+
+    <div id="limitAlert" class="alert alert-warn hidden"></div>
+    <div id="diffAlert" class="alert alert-ok hidden"></div>
+
+    <section id="resultsSection" class="hidden">
+      <div class="kpi-grid" id="kpiGrid"></div>
+
+      <section class="panel">
+        <div class="panel-header">
+          <h2 class="panel-title" data-i18n="step2Title">2. ผลลัพธ์การกระทบยอด &amp; ส่งออกรายงาน (Export)</h2>
+          <div class="cta-row">
+            <button id="exportCsvBtn" class="btn btn-outline btn-sm" type="button" data-i18n="exportCsv">⬇ Export UTF-8 BOM .CSV (Excel ไทยไม่เพี้ยน)</button>
+            <button id="exportXlsxBtn" class="btn btn-primary btn-sm" type="button" data-i18n="exportXlsx">📊 Export Multi-Sheet .XLSX (FlowAccount / PEAK)</button>
+          </div>
+        </div>
+
+        <div class="tabs">
+          <button class="tab-btn active" data-tab="platform" type="button" data-i18n="tabPlatform">สรุปแยกแพลตฟอร์ม &amp; ภาษี</button>
+          <button class="tab-btn" data-tab="sku" type="button" data-i18n="tabSku">กำไรสุทธิต่อ SKU</button>
+          <button class="tab-btn" data-tab="orders" type="button" data-i18n="tabOrders">รายการออเดอร์ทั้งหมด</button>
+        </div>
+
+        <div id="tab-platform" class="table-wrap"></div>
+        <div id="tab-sku" class="table-wrap hidden"></div>
+        <div id="tab-orders">
+          <div style="display:flex;gap:10px;margin-bottom:10px;flex-wrap:wrap;">
+            <select id="platformFilter">
+              <option value="ALL">ทุกแพลตฟอร์ม (All Platforms)</option>
+              <option value="Shopee">Shopee</option>
+              <option value="Lazada">Lazada</option>
+              <option value="TikTok Shop">TikTok Shop</option>
+              <option value="Other">Other</option>
+            </select>
+            <input id="searchOrderInput" type="text" placeholder="ค้นหา Order ID หรือ SKU..." style="min-width:240px;" />
+          </div>
+          <div id="ordersTableWrap" class="table-wrap"></div>
+        </div>
+      </section>
+    </section>
+
+    <section class="license-box" id="licenseSection">
+      <div>
+        <div class="badge badge-pro" style="margin-bottom:6px;">EcomTax Local Pro — $15 (~฿490) Lifetime</div>
+        <strong style="display:block;font-size:16px;" data-i18n="proTitle">ปลดล็อกไม่จำกัดออเดอร์ + รวมหลายเดือน + Export Multi-Sheet Excel เต็มรูปแบบ</strong>
+        <span style="font-size:13px;color:var(--muted);" data-i18n="proDesc">
+          ฟรีใช้ได้ 50 ออเดอร์แรก + CSV ภาษาไทย • เวอร์ชัน Pro จ่ายครั้งเดียวจบ ไม่มีรายเดือน พร้อมไฟล์ Offline ใช้งานบนเครื่องตลอดชีพ
+        </span>
+      </div>
+      <div class="license-form">
+        <a id="buyProLink" class="btn btn-accent" href="https://bugkerb.gumroad.com/" target="_blank" rel="noopener" data-i18n="buyBtn">ซื้อ Pro $15 (Gumroad)</a>
+        <input id="licenseKeyInput" type="text" placeholder="กรอก License Key (เช่น XXXX-XXXX-...)" style="min-width:230px;" />
+        <button id="verifyKeyBtn" class="btn btn-primary" type="button" data-i18n="verifyBtn">ยืนยัน License Key</button>
+      </div>
+      <div id="licenseMessage" style="width:100%;font-size:13px;"></div>
+    </section>
+  </main>
+
+  <!-- Interactive Column Mapper Modal -->
+  <div id="mapperModal" class="modal-backdrop">
+    <div class="modal">
+      <div class="panel-header">
+        <h3 class="panel-title" id="mapperTitle">ตั้งค่าคอลัมน์ (Column Mapper)</h3>
+        <button id="closeMapperBtn" class="btn btn-outline btn-sm" type="button">✕</button>
+      </div>
+      <p style="font-size:13px;color:var(--muted);margin-top:0;" data-i18n="mapperHint">
+        ระบบจับคู่คอลัมน์ให้อัตโนมัติแล้ว หากแพลตฟอร์มอัปเดตชื่อคอลัมน์ใหม่ คุณสามารถปรับเลือกให้ตรงได้ทันที
+      </p>
+      <div id="mapperFields" class="mapper-grid"></div>
+      <h4 style="margin:12px 0 6px;font-size:13.5px;" data-i18n="previewTitle">ตัวอย่าง 3 แถวแรกจากไฟล์:</h4>
+      <div id="mapperPreview" class="table-wrap" style="margin-bottom:14px;"></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button id="saveMapperBtn" class="btn btn-primary" type="button" data-i18n="saveMapper">บันทึกการจับคู่ &amp; คำนวณใหม่</button>
+      </div>
+    </div>
+  </div>
+
+  <footer class="footer container">
+    EcomTax Local (MIT Lite Core + Pro Offline Bundle) • 100% Client-Side Privacy •
+    <a href="https://github.com/bugkerb/thai-ecom-reconciler" target="_blank" rel="noopener">bugkerb/thai-ecom-reconciler</a>
+  </footer>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

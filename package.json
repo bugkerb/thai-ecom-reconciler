@@ -1,0 +1,22 @@
+{
+  "name": "thai-ecom-reconciler",
+  "version": "1.0.0",
+  "description": "EcomTax Local Pro — 100% client-side Shopee, Lazada & TikTok Shop order, fee, WHT & SKU profit reconciler for Thai sellers.",
+  "type": "module",
+  "main": "src/engine.js",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "build:dist": "node scripts/build-dist.mjs"
+  },
+  "keywords": [
+    "shopee",
+    "lazada",
+    "tiktok-shop",
+    "thailand",
+    "ecommerce",
+    "accounting",
+    "vat",
+    "offline-first"
+  ],
+  "license": "MIT"
+}
