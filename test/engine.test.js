@@ -368,3 +368,134 @@ test('verify-license Cloudflare Pages Function handles GET health, placeholder c
     globalThis.fetch = originalFetch;
   }
 });
+
+test('Real-Schema 1: Thai domestic shipping fee is VAT-exempt (0% VAT) when computing feesExVat & netProfit', () => {
+  // grossSales = 1070 -> salesExVat = 1000, vatOutput = 70
+  // commissionFee = 107 (7% VAT) -> 100 ex-VAT + 7 input VAT
+  // shippingFee = 50 (0% VAT exempt) -> stays 50.00 (NOT 46.73)
+  // feesExVat = 100 + 50 = 150, cogs = 600 -> netProfit = 1000 - 150 - 600 = 250
+  const csv = [
+    'Order ID,Order Date,SKU,Product Name,Quantity,Gross Sales,Commission Fee,Shipping Fee,Net Payout',
+    'ORD-SHIP-1,2026-12-20,SKU-SHIP,สินค้าทดสอบค่าส่ง,1,1070,107,50,913'
+  ].join('\n');
+  const skuCosts = parseSkuCostMap('SKU,Unit Cost\nSKU-SHIP,600');
+  const parsed = parseTabularFile({ name: 'shopee-ship-vat.csv', content: csv });
+  const rec = reconcileDatasets([parsed], { skuCosts, vatRegistered: true });
+
+  assert.equal(rec.totals.salesExVat, 1000);
+  assert.equal(rec.totals.vatOutput, 70);
+  assert.equal(rec.totals.inputVatOnFees, 7);
+  assert.equal(rec.totals.feesExVat, 150);
+  assert.equal(rec.totals.netProfit, 250);
+  assert.equal(rec.totals.marginPct, 25);
+  assert.equal(rec.totals.discrepancy, 0);
+});
+
+test('Real-Schema 2: Shopee TH My Income XLSX with เรียงตาม (Order + SKU rows) & รายรับทั้งหมด prevents double-counting', () => {
+  const xlsxBytes = buildXlsxBuffer([
+    {
+      name: 'Summary',
+      rows: [
+        ['สรุปผล', 'จำนวนเงิน'],
+        ['รายรับทั้งหมด', 880]
+      ]
+    },
+    {
+      name: 'Income',
+      rows: [
+        ['รายงานรายรับ Shopee'],
+        ['เรียงตาม', 'หมายเลขคำสั่งซื้อ', 'วันที่ทำการสั่งซื้อ', 'เลขอ้างอิง SKU', 'ชื่อสินค้า', 'จำนวน', 'ราคาขายสุทธิ', 'โค้ดส่วนลดจากร้านค้า', 'ค่าคอมมิชชั่น', 'ค่าจัดส่งที่ผู้ขายออก', 'รายรับทั้งหมด', 'สถานะการสั่งซื้อ'],
+        ['Order', '261220SP001', '2026-12-20', '', '', 3, 1000, 50, 50, 20, 880, 'สำเร็จ'],
+        ['SKU', '261220SP001', '2026-12-20', 'SKU-A', 'สินค้า A', 1, 400, 0, 0, 0, 0, 'สำเร็จ'],
+        ['SKU', '261220SP001', '2026-12-20', 'SKU-B', 'สินค้า B', 2, 600, 0, 0, 0, 0, 'สำเร็จ']
+      ]
+    }
+  ]);
+
+  const skuCosts = parseSkuCostMap('SKU,Unit Cost\nSKU-A,100\nSKU-B,150');
+  const parsed = parseTabularFile({ name: 'shopee-my-income-real.xlsx', content: xlsxBytes });
+  assert.equal(parsed.selectedSheetName, 'Income');
+  assert.equal(parsed.detectedPlatform, 'Shopee');
+
+  const rec = reconcileDatasets([parsed], { skuCosts });
+  assert.equal(rec.totals.orderCount, 1);
+  assert.equal(rec.totals.units, 3);
+  assert.equal(rec.totals.grossSales, 1000); // Must NOT double-count Order + SKU rows (would be 2000)
+  assert.equal(rec.totals.sellerDiscount, 50);
+  assert.equal(rec.totals.commissionFee, 50);
+  assert.equal(rec.totals.shippingFee, 20);
+  assert.equal(rec.totals.netPayout, 880);
+  assert.equal(rec.totals.cogs, 400); // 1*100 + 2*150 from SKU rows
+  assert.equal(rec.totals.netProfit, 480); // (1000 - 50) - (50 + 20) - 400
+  assert.equal(rec.totals.discrepancy, 0);
+});
+
+test('Real-Schema 3: Lazada TH Account Statement CSV with VAT in Amount, WHT Amount & WHT Included in Amount', () => {
+  const csv = [
+    'Transaction Date,Transaction Type,Fee Name,Amount,VAT in Amount,WHT Amount,WHT Included in Amount,Paid Status,Order No.,Seller SKU',
+    '2026-12-18,Orders-Sales,Item Price Credit,1000.00,0.00,0.00,No,paid,LZ-REAL-1,SKU-LZ-1',
+    '2026-12-18,Orders-Marketing Fees,Promotional Charges Flexi-Combo,-50.00,0.00,0.00,No,paid,LZ-REAL-1,SKU-LZ-1',
+    '2026-12-18,Orders-Lazada Fees,Commission,-70.00,-4.58,-2.10,No,paid,LZ-REAL-1,SKU-LZ-1',
+    '2026-12-18,Orders-Lazada Fees,Payment Fee,-30.00,-1.96,-0.90,No,paid,LZ-REAL-1,SKU-LZ-1',
+    '2026-12-18,Orders-Lazada Fees,Free Shipping Max Fee,-20.00,0.00,0.00,No,paid,LZ-REAL-1,SKU-LZ-1',
+    '2026-12-19,Orders-Sales,Item Price Credit,500.00,0.00,0.00,Yes,paid,LZ-REAL-2,SKU-LZ-2',
+    '2026-12-19,Orders-Lazada Fees,Commission,-35.00,-2.29,-1.05,Yes,paid,LZ-REAL-2,SKU-LZ-2'
+  ].join('\n');
+
+  const parsed = parseTabularFile({ name: 'lazada-account-statement.csv', content: csv });
+  assert.equal(parsed.isVerticalLedger, true);
+  assert.equal(parsed.detectedPlatform, 'Lazada');
+
+  const rec = reconcileDatasets([parsed]);
+  assert.equal(rec.totals.orderCount, 2);
+
+  const ord1 = rec.orders.find((o) => o.orderId === 'LZ-REAL-1');
+  assert.equal(ord1.grossSales, 1000);
+  assert.equal(ord1.sellerDiscount, 50);
+  assert.equal(ord1.commissionFee, 70);
+  assert.equal(ord1.transactionFee, 30);
+  assert.equal(ord1.shippingFee, 20);
+  assert.equal(ord1.whtTax, 3); // 2.10 + 0.90
+  assert.equal(ord1.netPayout, 827); // 1000 - 50 - 70 - 30 - 20 - 3 (WHT Included = No)
+  assert.equal(ord1.discrepancy, 0);
+
+  const ord2 = rec.orders.find((o) => o.orderId === 'LZ-REAL-2');
+  assert.equal(ord2.grossSales, 500);
+  assert.equal(ord2.commissionFee, 35);
+  assert.equal(ord2.whtTax, 1.05);
+  assert.equal(ord2.netPayout, 465); // WHT Included = Yes -> not subtracted again from Amount sum
+});
+
+test('Real-Schema 4: TikTok Shop TH Settlement XLSX selects Order details sheet & maps exact headers', () => {
+  const xlsxBytes = buildXlsxBuffer([
+    {
+      name: 'Reports',
+      rows: [
+        ['Statement Summary', 'THB'],
+        ['Total payout', 920]
+      ]
+    },
+    {
+      name: 'Order details',
+      rows: [
+        ['Statement Date', 'Statement ID', 'Order/adjustment ID', 'Seller SKU', 'Product Name', 'Quantity', 'Subtotal before discounts', 'Seller discounts', 'TikTok Shop commission fee', 'Payment fee', 'Affiliate commission', 'Shipping fee', 'Total settlement amount', 'Status'],
+        ['2026-12-20', 'ST-001', 'TT-REAL-1', 'SKU-TT-1', 'สินค้า TikTok', 2, 1200, -100, -66, -34, -50, -30, 920, 'Settled']
+      ]
+    }
+  ]);
+
+  const parsed = parseTabularFile({ name: 'tiktok-settlement.xlsx', content: xlsxBytes });
+  assert.equal(parsed.selectedSheetName, 'Order details');
+  assert.equal(parsed.detectedPlatform, 'TikTok Shop');
+
+  const rec = reconcileDatasets([parsed]);
+  assert.equal(rec.totals.orderCount, 1);
+  assert.equal(rec.totals.grossSales, 1200);
+  assert.equal(rec.totals.sellerDiscount, 100);
+  assert.equal(rec.totals.commissionFee, 66);
+  assert.equal(rec.totals.transactionFee, 34);
+  assert.equal(rec.totals.serviceFee, 50);
+  assert.equal(rec.totals.shippingFee, 30);
+  assert.equal(rec.totals.netPayout, 920);
+  assert.equal(rec.totals.discrepancy, 0);
+});

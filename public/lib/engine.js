@@ -40,7 +40,8 @@ export const CANONICAL_FIELDS = [
   'serviceFee',
   'whtTax',
   'netPayout',
-  'status'
+  'status',
+  'viewBy'
 ];
 
 export const EXPENSE_FIELDS = [
@@ -59,8 +60,9 @@ export const HEADER_ALIASES = {
   ],
   orderDate: [
     'วันที่ทำการสั่งซื้อ', 'วันที่สั่งซื้อ', 'วันที่สร้างคำสั่งซื้อ', 'วันที่โอนเงิน', 'วันที่ชำระเงิน',
-    'order creation date', 'order date', 'created time', 'create time', 'payout completed time',
-    'order settled time', 'transaction date', 'date'
+    'order creation date', 'order date', 'order created date', 'order shipment date',
+    'order delivery date', 'statement date', 'created time', 'create time',
+    'payout completed time', 'order settled time', 'transaction date', 'date'
   ],
   sku: [
     'เลขอ้างอิง sku', 'รหัส sku', 'sku reference no.', 'sku reference no', 'seller sku',
@@ -75,17 +77,19 @@ export const HEADER_ALIASES = {
   grossSales: [
     'ราคาขายสุทธิ', 'ราคาสินค้า', 'ยอดรวมสินค้า', 'ยอดขาย', 'ยอดขายเต็ม', 'ยอดรวมคำสั่งซื้อ',
     'product subtotal', 'original price', 'gross sales', 'order amount',
-    'subtotal before seller discounts', 'total product price', 'merchandise subtotal',
-    'item price', 'gross revenue'
+    'subtotal before seller discounts', 'subtotal before discounts', 'subtotal after seller discounts',
+    'total product price', 'merchandise subtotal', 'item price', 'gross revenue',
+    'total revenue', 'net sales'
   ],
   sellerDiscount: [
     'ส่วนลดจากผู้ขาย', 'โค้ดส่วนลดจากร้านค้า', 'ส่วนลดร้านค้า', 'ส่วนลดผู้ขาย',
-    'seller discount', 'seller voucher', 'seller absorbed voucher', 'voucher from seller',
-    'seller rebate', 'seller funded discount'
+    'seller discount', 'seller discounts', 'seller voucher', 'seller absorbed voucher',
+    'voucher from seller', 'seller rebate', 'seller funded discount'
   ],
   commissionFee: [
     'ค่าคอมมิชชั่น', 'ค่าธรรมเนียมการขาย', 'ค่าคอมมิชชัน', 'commission fee',
-    'marketplace fee', 'platform commission', 'commission', 'lazada commission fee'
+    'tiktok shop commission fee', 'marketplace fee', 'platform commission',
+    'commission', 'lazada commission fee'
   ],
   transactionFee: [
     'ค่าธรรมเนียมการทำธุรกรรม', 'ค่าบริการธุรกรรม', 'ค่าธรรมเนียมชำระเงิน',
@@ -105,12 +109,15 @@ export const HEADER_ALIASES = {
     'wht 3%', 'tax withheld'
   ],
   netPayout: [
-    'จำนวนเงินที่โอน', 'ยอดโอนสุทธิ', 'จำนวนเงินที่ได้รับ', 'ยอดเงินโอนเข้าบัญชี',
-    'total released amount', 'settlement amount', 'net payout', 'payout amount',
-    'net settlement', 'released amount', 'total settlement amount'
+    'จำนวนเงินที่โอน', 'รายรับทั้งหมด', 'ยอดโอนสุทธิ', 'จำนวนเงินที่ได้รับ', 'ยอดเงินโอนเข้าบัญชี',
+    'total released amount', 'total settlement amount', 'total income', 'escrow amount',
+    'settlement amount', 'net payout', 'payout amount', 'net settlement', 'released amount'
   ],
   status: [
     'สถานะการสั่งซื้อ', 'สถานะ', 'order status', 'order item status', 'status', 'settlement status'
+  ],
+  viewBy: [
+    'ดูตาม', 'เรียงตาม', 'view by', 'row type', 'record type'
   ]
 };
 
@@ -267,13 +274,23 @@ function selectBestXlsxSheet(sheets) {
 
 export function detectPlatform(headers, filename = '') {
   const joined = `${filename} ${headers.join(' ')}`.toLowerCase();
-  if (joined.includes('shopee') || (joined.includes('หมายเลขคำสั่งซื้อ') && joined.includes('จำนวนเงินที่โอน'))) {
+  if (
+    joined.includes('shopee') ||
+    (joined.includes('หมายเลขคำสั่งซื้อ') && (joined.includes('จำนวนเงินที่โอน') || joined.includes('รายรับทั้งหมด'))) ||
+    joined.includes('เรียงตาม')
+  ) {
     return 'Shopee';
   }
   if (joined.includes('lazada') || (joined.includes('order number') && joined.includes('seller sku')) || (joined.includes('fee name') && joined.includes('order no'))) {
     return 'Lazada';
   }
-  if (joined.includes('tiktok') || joined.includes('order/adjustment id') || joined.includes('settlement amount')) {
+  if (
+    joined.includes('tiktok') ||
+    joined.includes('order/adjustment id') ||
+    joined.includes('total settlement amount') ||
+    joined.includes('settlement amount') ||
+    joined.includes('statement id')
+  ) {
     return 'TikTok Shop';
   }
   return 'Other';
@@ -314,26 +331,36 @@ function classifyVerticalFeeName(feeNameRaw) {
   const f = normalizeHeader(feeNameRaw);
   if (!f) return 'serviceFee';
   if (/(withholding|wht|tax withheld|ภาษีหัก ณ ที่จ่าย|หัก ณ ที่จ่าย)/.test(f)) return 'whtTax';
-  if (/(item price|product price|order amount|merchandise|gross sales|sales revenue|ราคาสินค้า|ยอดขาย)/.test(f)) return 'grossSales';
-  if (/(seller voucher|seller discount|flexi|voucher|rebate|ส่วนลดผู้ขาย|ส่วนลดร้านค้า)/.test(f)) return 'sellerDiscount';
+  if (/(item price credit|reversal item price|item price|product price|order amount|merchandise|gross sales|sales revenue|ราคาสินค้า|ยอดขาย)/.test(f)) return 'grossSales';
+  if (/(promotional charges flexi|flexi-combo|flexi combo|seller voucher|seller discount|voucher|rebate|ส่วนลดผู้ขาย|ส่วนลดร้านค้า)/.test(f)) return 'sellerDiscount';
   if (/(commission|marketplace fee|ค่าคอมมิชชั|ค่าธรรมเนียมการขาย)/.test(f)) return 'commissionFee';
   if (/(payment fee|transaction fee|payment processing|ค่าธรรมเนียมการทำธุรกรรม|ค่าบริการธุรกรรม)/.test(f)) return 'transactionFee';
-  if (/(shipping|ค่าจัดส่ง|ค่าส่ง)/.test(f)) return 'shippingFee';
+  if (/(free shipping max fee|shipping fee paid by seller|shipping fee credit|shipping|ค่าจัดส่ง|ค่าส่ง)/.test(f)) return 'shippingFee';
+  if (/(sponsored discovery|lazada programs)/.test(f)) return 'serviceFee';
   if (/(payout|settlement|released amount|ยอดโอน)/.test(f)) return 'netPayout';
   return 'serviceFee';
 }
 
 function tryPivotVerticalLedger(headers, dataRows, fileName) {
   const norm = headers.map((h) => normalizeHeader(h));
-  const feeNameIdx = norm.findIndex((h) =>
-    ['fee name', 'transaction type', 'fee type', 'charge type', 'ประเภทค่าธรรมเนียม', 'รายการค่าธรรมเนียม'].includes(h) ||
-    h.includes('fee name') ||
-    h.includes('transaction type')
+  // Prefer granular `Fee Name` / `Fee Type` over broad `Transaction Type` (real Lazada CSV puts Transaction Type before Fee Name!)
+  let feeNameIdx = norm.findIndex((h) =>
+    ['fee name', 'fee type', 'charge type', 'รายการค่าธรรมเนียม', 'ประเภทค่าธรรมเนียม'].includes(h) ||
+    h.includes('fee name')
   );
+  if (feeNameIdx === -1) {
+    feeNameIdx = norm.findIndex((h) => h === 'transaction type' || h.includes('transaction type'));
+  }
   const amountIdx = norm.findIndex((h) =>
     ['amount', 'amount (include tax)', 'amount(include tax)', 'total amount', 'จำนวนเงิน', 'ยอดเงิน'].includes(h) ||
     /^amount\b/.test(h)
   );
+  const whtColIdx = norm.findIndex((h) =>
+    ['wht amount', 'withholding tax', 'wht', 'ภาษีหัก ณ ที่จ่าย'].includes(h) ||
+    h.includes('wht amount')
+  );
+  const whtIncludedColIdx = norm.findIndex((h) => h.includes('wht included'));
+  const vatColIdx = norm.findIndex((h) => h.includes('vat in amount'));
 
   // Only trigger if Fee Name + single Amount column exist and horizontal gross/commission columns are absent
   const autoMap = autoMapHeaders(headers);
@@ -343,6 +370,9 @@ function tryPivotVerticalLedger(headers, dataRows, fileName) {
 
   const feeNameCol = headers[feeNameIdx];
   const amountCol = headers[amountIdx];
+  const whtCol = whtColIdx !== -1 ? headers[whtColIdx] : '';
+  const whtIncludedCol = whtIncludedColIdx !== -1 ? headers[whtIncludedColIdx] : '';
+  const vatCol = vatColIdx !== -1 ? headers[vatColIdx] : '';
   const orderCol = autoMap.orderId || headers[0];
   const dateCol = autoMap.orderDate || '';
   const skuCol = autoMap.sku || '';
@@ -357,6 +387,10 @@ function tryPivotVerticalLedger(headers, dataRows, fileName) {
     const orderId = String(row[orderCol] || '').trim() || `LEDGER-${++fallbackCounter}`;
     const feeName = String(row[feeNameCol] || '').trim();
     const amt = parseNumber(row[amountCol]);
+    const separateWht = whtCol ? parseNumber(row[whtCol]) : 0;
+    const whtIncludedRaw = whtIncludedCol ? String(row[whtIncludedCol] || '').trim().toLowerCase() : '';
+    const whtNotIncluded = whtIncludedRaw === 'no' || whtIncludedRaw === 'false' || whtIncludedRaw === '0';
+    const vatInAmt = vatCol ? parseNumber(row[vatCol]) : 0;
     const status = statusCol ? String(row[statusCol] || '').trim() : 'Completed';
     const orderDate = dateCol ? String(row[dateCol] || '').trim() : '';
     const sku = skuCol ? String(row[skuCol] || '').trim() : '';
@@ -380,6 +414,7 @@ function tryPivotVerticalLedger(headers, dataRows, fileName) {
         'Net Payout': 0,
         'Status': status,
         _signedSum: 0,
+        _vatInAmountSum: 0,
         _hasExplicitPayout: false
       });
     }
@@ -390,6 +425,15 @@ function tryPivotVerticalLedger(headers, dataRows, fileName) {
     if (!rec['Product Name'] && productName) rec['Product Name'] = productName;
     if (status && isExcludedStatus(status)) rec['Status'] = status;
     if (qty > 0 && rec['Quantity'] === 0) rec['Quantity'] = qty;
+    if (vatInAmt !== 0) rec._vatInAmountSum = round2(rec._vatInAmountSum + vatInAmt);
+
+    if (separateWht !== 0) {
+      // Accumulate explicit WHT Amount column (normalize negative-is-deduction sign)
+      rec['WHT'] = round2(rec['WHT'] - Math.abs(separateWht));
+      if (whtNotIncluded) {
+        rec._signedSum = round2(rec._signedSum - Math.abs(separateWht));
+      }
+    }
 
     const bucket = classifyVerticalFeeName(feeName);
     if (bucket === 'grossSales') {
@@ -593,6 +637,64 @@ function aggregateOrderRows(rowsForOrder) {
     };
   }
 
+  // Real Shopee My Income multi-level export: contains BOTH Order-level row(s) and SKU-level row(s) under `View By` / `เรียงตาม` / `ดูตาม`
+  const isOrderLevelRow = (r) => /^(order|คำสั่งซื้อ)$/.test(normalizeHeader(r.viewBy));
+  const isSkuLevelRow = (r) => /^(sku|item|สินค้า)$/.test(normalizeHeader(r.viewBy));
+  const orderLevelRows = rowsForOrder.filter(isOrderLevelRow);
+  const skuLevelRows = rowsForOrder.filter(isSkuLevelRow);
+
+  if (orderLevelRows.length > 0 && skuLevelRows.length > 0) {
+    const base = orderLevelRows[0];
+    const itemsMap = new Map();
+    let totalQty = 0;
+
+    for (const r of skuLevelRows) {
+      totalQty += r.quantity;
+      const itemSku = r.sku || 'UNSPECIFIED';
+      if (!itemsMap.has(itemSku)) {
+        itemsMap.set(itemSku, {
+          sku: itemSku,
+          productName: r.productName || itemSku,
+          quantity: 0,
+          grossSales: 0
+        });
+      }
+      const it = itemsMap.get(itemSku);
+      it.quantity += r.quantity;
+      it.grossSales = round2(it.grossSales + r.grossSales);
+    }
+
+    const items = Array.from(itemsMap.values());
+    const skus = items.map((i) => i.sku).filter((s) => s !== 'UNSPECIFIED');
+    const displaySku = skus.length > 1 ? skus.join(', ') : (skus[0] || base.sku || 'UNSPECIFIED');
+    const displayName = items.length > 1
+      ? items.map((i) => i.productName).filter(Boolean).join(', ')
+      : (items[0]?.productName || base.productName || '-');
+
+    const sumOrderField = (field) => round2(orderLevelRows.reduce((s, r) => s + (r[field] || 0), 0));
+    const hasNetPayout = orderLevelRows.some((r) => r.hasNetPayout);
+
+    return {
+      orderId: base.orderId,
+      platform: base.platform,
+      orderDate: base.orderDate || rowsForOrder.find((r) => r.orderDate)?.orderDate || '',
+      sku: displaySku,
+      productName: displayName,
+      quantity: totalQty > 0 ? totalQty : sumOrderField('quantity'),
+      grossSales: sumOrderField('grossSales'),
+      sellerDiscount: sumOrderField('sellerDiscount'),
+      commissionFee: sumOrderField('commissionFee'),
+      transactionFee: sumOrderField('transactionFee'),
+      shippingFee: sumOrderField('shippingFee'),
+      serviceFee: sumOrderField('serviceFee'),
+      whtTax: sumOrderField('whtTax'),
+      netPayout: sumOrderField('netPayout'),
+      hasNetPayout,
+      status: base.status,
+      items
+    };
+  }
+
   // Detect Shopee multi-item order deduplication: multiple lines share same Order ID with repeated identical non-zero netPayout
   const netValues = rowsForOrder.map((r) => r.netPayout);
   const isRepeatedOrderLevel = allSameNonZero(netValues);
@@ -746,6 +848,7 @@ export function reconcileDatasets(datasets, options = {}) {
       const sku = mapping.sku ? String(row[mapping.sku] || '').trim() : '';
       const productName = mapping.productName ? String(row[mapping.productName] || '').trim() : '';
       const orderDate = mapping.orderDate ? String(row[mapping.orderDate] || '').trim() : '';
+      const viewBy = mapping.viewBy ? String(row[mapping.viewBy] || '').trim() : '';
 
       if (!orderRowsMap.has(key)) orderRowsMap.set(key, []);
       orderRowsMap.get(key).push({
@@ -764,7 +867,8 @@ export function reconcileDatasets(datasets, options = {}) {
         whtTax,
         netPayout: round2(netPayout),
         hasNetPayout,
-        status: status || 'Completed'
+        status: status || 'Completed',
+        viewBy
       });
     }
   }
@@ -779,8 +883,11 @@ export function reconcileDatasets(datasets, options = {}) {
 
     const salesExVat = vatRegistered ? round2(revenueAfterDiscount / (1 + vatRate)) : revenueAfterDiscount;
     const vatOutput = vatRegistered ? round2(revenueAfterDiscount - salesExVat) : 0;
-    const feesExVat = vatRegistered ? round2(totalFees / (1 + vatRate)) : totalFees;
-    const inputVatOnFees = vatRegistered ? round2(totalFees - feesExVat) : 0;
+    // Domestic shipping fees in Thailand are VAT-exempt (0% VAT) — only divide vatable platform fees by (1 + vatRate)
+    const vatableFees = round2(o.commissionFee + o.transactionFee + o.serviceFee);
+    const vatableFeesExVat = vatRegistered ? round2(vatableFees / (1 + vatRate)) : vatableFees;
+    const inputVatOnFees = vatRegistered ? round2(vatableFees - vatableFeesExVat) : 0;
+    const feesExVat = round2(vatableFeesExVat + o.shippingFee);
 
     let cogs = 0;
     const itemsWithCost = o.items.map((item) => {
